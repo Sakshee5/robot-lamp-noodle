@@ -51,12 +51,6 @@ export async function createScene(canvas, model) {
   beam.target.position.set(1, 0, 0);
   emitter.add(beam, beam.target);
 
-  // Record the upright pitch pivot once. The laptop remains fixed in the world.
-  let webcam;
-  if (model.webcam) {
-    const pivot = robot.joints[model.joints['head.pitch']].getWorldPosition(new THREE.Vector3());
-    webcam = {...model.webcam, position: pivot.toArray().map((v, i) => v + model.webcam.offset[i])};
-  }
   const origin = new THREE.Vector3();
   const direction = new THREE.Vector3();
 
@@ -89,9 +83,9 @@ export async function createScene(canvas, model) {
       material.emissiveIntensity = brightness * 1.4;
     }
     draw();
-    if (!webcam) return null;
+    if (!model.webcam) return null;
     emitter.getWorldPosition(origin);
     direction.set(1, 0, 0).transformDirection(emitter.matrixWorld);
-    return projectBeam(origin, direction, webcam, aspect);
+    return projectBeam(origin, direction, model.webcam, aspect);
   };
 }

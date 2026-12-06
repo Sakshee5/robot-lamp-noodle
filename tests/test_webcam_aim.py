@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, replace
 from math import radians, tan
 from time import monotonic, sleep
 from unittest import TestCase
@@ -8,12 +9,12 @@ from xml.etree import ElementTree
 import cv2
 import numpy as np
 
+from adapters.webcam_aim import FixedWebcam
 from api.camera_preview import CameraPreview
 from hardware_sdk import MediaDevices
 from perception.face_detection import FaceClassifier, FaceDetector
-from robot_profiles.lamp import lamp_profile
+from robot_profiles.lamp import WEBCAM, lamp_profile, lamp_viewer_model
 from robot_sdk import Lamp
-from robot_sdk.aiming import WEBCAM
 from robot_sdk.lamp_model import LAMP_URDF
 from runtime import Runtime
 
@@ -53,8 +54,7 @@ class AimTest(TestCase):
         return self.runtime.run_behavior("aim_light_at", target)
 
     def test_beam_intersects_selected_pixels_at_different_frame_aspects(self):
-        upright = link_transform("head_gimbal_link", dict.fromkeys(self.lamp.joints, 0.0))
-        camera = upright[:3, 3] + WEBCAM.offset
+        camera = np.array(WEBCAM.position)
         width = 2 * WEBCAM.distance * tan(radians(WEBCAM.horizontal_fov_deg / 2))
         for aspect in (.25, 1, 4/3, 16/9, 4):
             for x, y in ((0, 0), (0, 1), (1, 0), (1, 1), (.1, .8), (.5, .5)):
@@ -70,6 +70,55 @@ class AimTest(TestCase):
                     hit = origin + travel * ray - camera
                     self.assertAlmostEqual(.5 + hit[1] / width, x)
                     self.assertAlmostEqual(.5 - hit[2] * aspect / width, y)
+
+    def test_metric_sdk_aims_at_different_depths_without_a_camera(self):
+        for point in ({"x": -.45, "y": .15, "z": .45}, {"x": -1.2, "y": .3, "z": .9}):
+            duration = self.lamp.execute("aim_light_at", point)["duration_s"]
+            self.now += duration
+            state = self.lamp.state()
+            self.assertEqual(state["aim_target"], {**point, "limited": False})
+            emitter = link_transform("light_emitter_link", state["joints_deg"])
+            delta = np.array([point[k] for k in ("x", "y", "z")]) - emitter[:3, 3]
+            np.testing.assert_allclose(delta / np.linalg.norm(delta), emitter[:3, 0], atol=1e-9)
+        with self.assertRaises(ValueError):
+            self.lamp.execute("aim_light_at", {"x": .5, "y": .5, "aspect": 1})
+        with self.assertRaises(ValueError):
+            self.aim(**point)
+
+    def test_target_between_head_pivot_and_emitter_is_limited(self):
+        point = {"x": -.15, "y": 0, "z": .725}
+        self.now += self.lamp.execute("aim_light_at", point)["duration_s"]
+        state = self.lamp.state()
+        self.assertTrue(state["aim_target"]["limited"])
+        emitter = link_transform("light_emitter_link", state["joints_deg"])
+        delta = np.array([point[k] for k in ("x", "y", "z")]) - emitter[:3, 3]
+        np.testing.assert_allclose(delta / np.linalg.norm(delta), -emitter[:3, 0], atol=1e-9)
+
+    def test_custom_profile_geometry_is_shared_by_aim_greeting_and_viewer(self):
+        camera = FixedWebcam(position=(.1, -.1, .8), distance=.8, horizontal_fov_deg=90)
+        lamp = Lamp(lambda: self.now)
+        runtime = Runtime(lamp_profile(lamp, hardware=None, webcam=camera))
+        self.addCleanup(runtime.close)
+        self.assertEqual(lamp_viewer_model(camera).manifest()["webcam"], asdict(camera))
+        selected = {"x": .75, "y": .25, "aspect": 2}
+        point = {"x": -.7, "y": .3, "z": 1.0}
+        run = runtime.run_behavior("aim_light_at", selected)
+        self.assertEqual(run["status"], "RUNNING")
+        for axis, expected in point.items():
+            self.assertAlmostEqual(lamp.state()["aim_target"][axis], expected)
+        self.assertEqual(runtime.state()["aim_target"], {**selected, "limited": False})
+        self.now += run["duration_s"]
+        pose = runtime.state()["joints_deg"]
+        runtime.run_behavior("greet_person", {"target": selected})
+        self.now = lamp.motion.segments[0].end + .5
+        self.assertEqual(runtime.state()["joints_deg"], pose)
+        self.assertEqual(runtime.state()["led"]["brightness"], 0)
+        self.assertIsNone(runtime.state()["aim_target"])
+
+    def test_invalid_fixed_camera_geometry_is_rejected(self):
+        for options in ({"distance": 0}, {"horizontal_fov_deg": 180}, {"position": (0, 1, float("nan"))}):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                replace(WEBCAM, **options)
 
     def test_posture_shares_pan_and_pitch_and_changes_continuously(self):
         def pose_at(x, y):
@@ -181,7 +230,7 @@ class WebcamTargetTest(TestCase):
             now = lamp.motion.segments[0].end + .5
             facing = self.runtime.state()
             reference = Lamp(lambda: now)
-            reference.execute("aim_light_at", {"x": .75, "y": .25, "aspect": 4/3})
+            reference.execute("aim_light_at", WEBCAM.point_on_plane({"x": .75, "y": .25, "aspect": 4/3}))
             self.assertEqual(facing["joints_deg"], reference.motion.final)
             self.assertEqual(facing["led"]["brightness"], 0)
             now = run["duration_s"]

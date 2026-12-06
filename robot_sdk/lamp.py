@@ -2,7 +2,7 @@ import threading
 import time
 
 from contracts.action_schema import number, validate
-from .aiming import aiming_pose, resolve_target
+from .aiming import aiming_pose
 from .capabilities.catalog import build_catalog
 from .capabilities.compositions import greeting
 from .capabilities.definitions import Composition, Output
@@ -76,8 +76,7 @@ class Lamp:
         self.motion_name = "move_joints"
         return self.motion.end
 
-    def _aim_light_at(self, arguments, now):
-        target = resolve_target(arguments, self.aim_target)
+    def _aim_light_at(self, target, now):
         pose, limited = aiming_pose(target, self.joints)
         duration = 0 if pose == self.motion.sample(now) else DEFAULT_JOINT_DURATION_S
         end = self._move_joints({"joints": pose, "duration_s": duration}, now)

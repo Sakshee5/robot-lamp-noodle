@@ -1,7 +1,7 @@
 """Primitive controls and their model-specific input schemas."""
 
 from contracts.action_schema import fields, number
-from ..aiming import AIM_PARAMETERS
+from ..aiming import BASE_POINT
 from .definitions import Capability, Output
 
 
@@ -18,9 +18,8 @@ def build_primitives(joints, *, move_joints, aim_light_at, set_light, stop) -> d
                                                        "Joint speed limits can extend the movement.",
                    }}, required=["joints"]),
                    (Output.MOTION,), move_joints),
-        Capability("aim_light_at", "Aim at webcam coordinates x (left to right), y (top to bottom) "
-                   "and aspect (frame width / height), or nudge the last target in a direction.",
-                   AIM_PARAMETERS, (Output.MOTION,), aim_light_at),
+        Capability("aim_light_at", "Aim at a point in meters in the lamp base frame.",
+                   BASE_POINT, (Output.MOTION,), aim_light_at),
         Capability("set_light", "Set bulb brightness from 0 to 1, its RGB hex color, or both. Omitted settings keep their current values.",
                    fields({"brightness": number(0, 1),
                            "color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"}}, minimum=1),

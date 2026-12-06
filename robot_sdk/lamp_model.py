@@ -12,16 +12,31 @@ VIEW_POSITION = (-0.99, 1.95, 1.02)
 VIEW_TARGET = (-0.03, 0, 0.35)
 
 
-def arm_lengths_to_head_pivot():
-    """Distances along the two arm links in the lamp's pitch plane."""
+@dataclass(frozen=True)
+class ArmGeometry:
+    lower: float
+    upper: float
+    upright_head_z: float
+    emitter_offset: float
+
+
+def _arm_geometry():
+    """Link distances in meters in the model's pitch plane."""
     model = ElementTree.parse(LAMP_URDF)
 
-    def height(joint):
+    def offset(joint, axis=2):
         origin = model.find(f"joint[@name='{joint}']/origin")
-        return float(origin.attrib["xyz"].split()[2])
+        return float(origin.attrib["xyz"].split()[axis])
 
     # The neck yaw joint rotates around Z, so its axial extension adds to the upper arm.
-    return height("elbow_pitch_joint"), height("neck_yaw_joint") + height("head_pitch_joint")
+    lower = offset("elbow_pitch_joint")
+    upper = offset("neck_yaw_joint") + offset("head_pitch_joint")
+    head_z = offset("base_yaw_joint") + offset("shoulder_pitch_joint") + lower + upper
+    emitter = offset("lamp_head_fixed_joint", 0) + offset("light_emitter_fixed_joint", 0)
+    return ArmGeometry(lower, upper, head_z, emitter)
+
+
+ARM = _arm_geometry()
 
 
 def face_viewer_pose():
