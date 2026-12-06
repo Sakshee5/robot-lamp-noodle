@@ -12,6 +12,18 @@ VIEW_POSITION = (-0.99, 1.95, 1.02)
 VIEW_TARGET = (-0.03, 0, 0.35)
 
 
+def arm_lengths_to_head_pivot():
+    """Distances along the two arm links in the lamp's pitch plane."""
+    model = ElementTree.parse(LAMP_URDF)
+
+    def height(joint):
+        origin = model.find(f"joint[@name='{joint}']/origin")
+        return float(origin.attrib["xyz"].split()[2])
+
+    # The neck yaw joint rotates around Z, so its axial extension adds to the upper arm.
+    return height("elbow_pitch_joint"), height("neck_yaw_joint") + height("head_pitch_joint")
+
+
 def face_viewer_pose():
     # Orthographic sight lines are parallel. Aim along the outward screen normal.
     x, y, z = (eye - target for eye, target in zip(VIEW_POSITION, VIEW_TARGET))

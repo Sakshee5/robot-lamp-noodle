@@ -1,8 +1,9 @@
 from concurrent.futures import ThreadPoolExecutor
-from math import cos, radians, sin, tan
+from math import radians, tan
 from time import monotonic
 from unittest import TestCase
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 import cv2
 import numpy as np
@@ -13,7 +14,32 @@ from perception.face_detection import FaceClassifier
 from robot_profiles.lamp import lamp_profile
 from robot_sdk import Lamp
 from robot_sdk.aiming import WEBCAM
+from robot_sdk.lamp_model import LAMP_URDF
 from runtime import Runtime
+
+
+def link_transform(link, pose):
+    """Compose the URDF chain independently of the inverse aiming calculation."""
+    model = ElementTree.parse(LAMP_URDF)
+    parents = {joint.find("child").get("link"): joint for joint in model.findall("joint")}
+    transform = np.eye(4)
+    while link in parents:
+        joint = parents[link]
+        origin = joint.find("origin")
+        translation = np.fromstring(origin.get("xyz"), sep=" ")
+        roll, pitch, yaw = np.fromstring(origin.get("rpy"), sep=" ")
+        rotation = np.eye(3)
+        for axis, angle in zip(np.eye(3), (roll, pitch, yaw)):
+            rotation = cv2.Rodrigues(axis * angle)[0] @ rotation
+        if joint.get("type") == "revolute":
+            name = joint.get("name").removesuffix("_joint").replace("_", ".")
+            axis = np.fromstring(joint.find("axis").get("xyz"), sep=" ")
+            rotation = rotation @ cv2.Rodrigues(axis * radians(pose[name]))[0]
+        step = np.eye(4)
+        step[:3, :3], step[:3, 3] = rotation, translation
+        transform = step @ transform
+        link = joint.find("parent").get("link")
+    return transform
 
 
 class AimTest(TestCase):
@@ -27,21 +53,40 @@ class AimTest(TestCase):
         return self.runtime.run_behavior("aim_light_at", target)
 
     def test_beam_intersects_selected_pixels_at_different_frame_aspects(self):
-        for x, y, aspect in ((0, 0, 4/3), (1, 1, 16/9), (0.1, 0.8, 1), (0.5, 0.5, 4/3)):
-            with self.subTest(x=x, y=y, aspect=aspect):
-                run = self.aim(x=x, y=y, aspect=aspect)
-                self.assertEqual(run["status"], "RUNNING")
-                self.now += 10
-                state = self.runtime.state()
-                self.assertIsNone(state["motion"])
-                pose = state["joints_deg"]
-                yaw, pitch = radians(pose["neck.yaw"]), radians(pose["head.pitch"])
-                ray = (-cos(yaw)*cos(pitch), -sin(yaw)*cos(pitch), -sin(pitch))
-                cx, cy, cz = WEBCAM.offset
-                travel = (cx - WEBCAM.distance) / ray[0]
-                width = 2 * WEBCAM.distance * tan(radians(WEBCAM.horizontal_fov_deg/2))
-                self.assertAlmostEqual((travel*ray[1] - cy)/width + .5, x)
-                self.assertAlmostEqual(.5 - (travel*ray[2] - cz)*aspect/width, y)
+        upright = link_transform("head_gimbal_link", dict.fromkeys(self.lamp.joints, 0.0))
+        camera = upright[:3, 3] + WEBCAM.offset
+        width = 2 * WEBCAM.distance * tan(radians(WEBCAM.horizontal_fov_deg / 2))
+        for aspect in (.25, 1, 4/3, 16/9, 4):
+            for x, y in ((0, 0), (0, 1), (1, 0), (1, 1), (.1, .8), (.5, .5)):
+                with self.subTest(x=x, y=y, aspect=aspect):
+                    self.assertEqual(self.aim(x=x, y=y, aspect=aspect)["status"], "RUNNING")
+                    self.now += 10
+                    state = self.runtime.state()
+                    self.assertFalse(state["aim_target"]["limited"])
+                    emitter = link_transform("light_emitter_link", state["joints_deg"])
+                    origin, ray = emitter[:3, 3], emitter[:3, 0]
+                    travel = (camera[0] - WEBCAM.distance - origin[0]) / ray[0]
+                    self.assertGreater(travel, 0)
+                    hit = origin + travel * ray - camera
+                    self.assertAlmostEqual(.5 + hit[1] / width, x)
+                    self.assertAlmostEqual(.5 - hit[2] * aspect / width, y)
+
+    def test_posture_shares_pan_and_pitch_and_changes_continuously(self):
+        def pose_at(x, y):
+            self.aim(x=x, y=y, aspect=4/3)
+            self.now += 10
+            return self.runtime.state()["joints_deg"]
+
+        left, right = pose_at(.1, .5), pose_at(.9, .5)
+        for joint in ("base.yaw", "neck.yaw"):
+            self.assertGreater(left[joint], 5)
+            self.assertAlmostEqual(left[joint], -right[joint])
+        high, low = pose_at(.5, .1), pose_at(.5, .9)
+        for joint in ("shoulder.pitch", "elbow.pitch"):
+            self.assertGreater(high[joint] - low[joint], 5)
+        nearby = pose_at(.501, .901)
+        for joint in low:
+            self.assertLess(abs(nearby[joint] - low[joint]), .2)
 
     def test_hold_retarget_cancel_and_idle_resume(self):
         self.runtime.launch()
@@ -62,9 +107,9 @@ class AimTest(TestCase):
         self.now += 6
         self.assertEqual(self.runtime.state()["motion"], "idle_shift")
 
-    def test_limits_and_concurrent_relative_corrections(self):
+    def test_extended_reach_and_concurrent_relative_corrections(self):
         run = self.aim(x=0, y=1, aspect=.25)
-        self.assertTrue(self.runtime.state()["aim_target"]["limited"])
+        self.assertFalse(self.runtime.state()["aim_target"]["limited"])
         with ThreadPoolExecutor() as pool:
             updates = [pool.submit(self.aim, direction="right") for _ in range(4)]
         self.assertTrue(all(update.result()["run_id"] == run["run_id"] for update in updates))
