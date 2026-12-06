@@ -83,6 +83,7 @@ function eventRow(event) {
       body.append(blocked);
     }
   }
+  if (event.message) body.append(element('p', event.message));
   row.append(timestamp, body);
   return row;
 }

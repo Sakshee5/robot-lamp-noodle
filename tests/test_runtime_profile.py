@@ -14,6 +14,46 @@ from runtime.triggers import StartPolicy
 
 
 class RuntimeProfileTest(unittest.TestCase):
+    def test_failed_handoff_rollback_closes_only_the_lender_that_could_not_resume(self):
+        switches = {"first": Mock(), "speaker": Mock(side_effect=[None, OSError("speaker offline")]),
+                    "last": Mock(side_effect=OSError("device would not pause"))}
+        bindings = {}
+        behaviors = {}
+        for resource, switch in switches.items():
+            claims = {resource: Access.WRITE}
+            bindings[resource] = Binding(resource, fields({}), claims, Mock(return_value=None),
+                                         Mock(return_value=True), Mock(), lend={resource: switch})
+            behaviors[resource] = Behavior(resource, requires=claims, lends=(resource,))
+        claims = dict.fromkeys(switches, Access.WRITE)
+        bindings["borrow"] = Binding("Borrow", fields({}), claims, Mock(), Mock(), Mock(), borrow=frozenset(claims))
+        behaviors["borrow"] = Behavior("borrow", requires=claims, optional_borrow=tuple(claims))
+        runtime = Runtime(RobotProfile(lambda: 0, dict, tuple(claims), bindings, behaviors))
+        self.addCleanup(runtime.close)
+        owners = {name: runtime.run_behavior(name)["run_id"] for name in switches}
+        with self.assertLogs("runtime.controller", level="ERROR"):
+            receipt = runtime.run_behavior("borrow")
+        self.assertEqual(receipt["status"], "FAILED")
+        self.assertIn("device would not pause", receipt["message"])
+        self.assertIn("Could not return speaker: speaker offline", receipt["message"])
+        self.assertEqual(runtime.get(owners["speaker"])["error"]["code"], "RESOURCE_RETURN_FAILED")
+        self.assertEqual(runtime.resources(), {"first": {owners["first"]: "write"}, "speaker": {},
+                                               "last": {owners["last"]: "write"}})
+        self.assertEqual([call.args for call in switches["first"].call_args_list], [(False,), (True,)])
+        bindings["borrow"].start.assert_not_called()
+
+    def test_immediate_run_reports_final_observation_error_before_becoming_terminal(self):
+        claims = {"sensor": Access.READ}
+        binding = Binding("Sample", fields({}), claims, Mock(return_value=0), Mock(return_value=False), Mock(),
+                          observations={"sample": Mock(side_effect=OSError("sensor disconnected"))})
+        behavior = Behavior("sample", requires=claims, emits=("sample",))
+        runtime = Runtime(RobotProfile(lambda: 0, dict, ("sensor",), {"sample": binding}, {"sample": behavior}))
+        self.addCleanup(runtime.close)
+        receipt = runtime.run_behavior("sample")
+        self.assertEqual(receipt["status"], "FAILED")
+        self.assertIn("Could not collect final observations: sensor disconnected", receipt["message"])
+        self.assertEqual(runtime.resources(), {"sensor": {}})
+        self.assertEqual(runtime.cancel(receipt["run_id"]), receipt)
+
     def test_startup_behaviors_are_validated_without_starting_an_embedded_runtime(self):
         binding = Binding("Toggle", fields({"on": {"type": "boolean"}}, required=["on"]),
                           {}, Mock(), Mock(), Mock())

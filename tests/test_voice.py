@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from hardware_sdk import MediaDevices
-from hardware_sdk.duplex import Resampler
+from hardware_sdk.duplex import DuplexAudio, Resampler
 from perception.face_detection import FaceDetector
 from robot_profiles.lamp import lamp_profile
 from robot_sdk import Lamp
@@ -373,9 +373,10 @@ class VoiceTest(TestCase):
         self.assertEqual(self.runtime.resources()["audio.output"], {owner: "write"})
         self.clip.side_effect = None
         child = self.behavior("dance_stayin_alive")
-        self.wire.incoming.put({"type": "error", "error": {"code": "connection_lost"}})
+        self.wire.incoming.put({"type": "error", "error": {"code": "connection_lost", "message": "peer closed"}})
         with self.assertLogs("runtime.controller", level="ERROR"):
             self.until(lambda: self.runtime.get(owner)["status"] == "FAILED")
+        self.assertIn("connection_lost (peer closed)", self.runtime.get(owner)["message"])
         self.assertEqual(self.runtime.get(child["run_id"])["status"], "RUNNING")
         self.runtime.cancel(child["run_id"])
         kinds = [e["kind"] for e in self.runtime.activity()["events"] if e["run_id"] == child["run_id"]]
@@ -416,6 +417,41 @@ class VoiceTest(TestCase):
         self.assertEqual(self.runtime.get(owner)["status"], "RUNNING")
         self.send_audio()
         self.until(lambda: np.any(self.render()))
+
+    def test_failed_speaker_return_releases_both_runs_and_preserves_original_error(self):
+        original_switch = DuplexAudio.set_playback
+
+        def switch(audio, enabled):
+            if enabled:
+                raise OSError("speaker disconnected")
+            original_switch(audio, enabled)
+
+        for ending in ("cancel", "complete", "playback failure"):
+            with self.subTest(ending=ending):
+                voice = self.start_voice()
+                dance = self.behavior("dance_gangnam")["run_id"]
+                self.clip.return_value.active.return_value = ending != "complete"
+                self.now += 30
+                with patch.object(DuplexAudio, "set_playback", switch), self.assertLogs("runtime.controller"):
+                    if ending == "playback failure":
+                        self.clip.return_value.active.side_effect = OSError("decoder stopped")
+                    result = self.runtime.cancel(dance) if ending == "cancel" else self.runtime.get(dance)
+                self.clip.return_value.active.side_effect = None
+                for receipt in (result, self.runtime.get(voice)):
+                    self.assertEqual(receipt["status"], "FAILED")
+                    self.assertIn("Could not return audio.output: speaker disconnected", receipt["message"])
+                    self.assertEqual(self.runtime.cancel(receipt["run_id"]), receipt)
+                self.assertEqual(self.runtime.get(voice)["error"]["code"], "RESOURCE_RETURN_FAILED")
+                if ending == "playback failure":
+                    self.assertIn("decoder stopped", result["message"])
+                    self.assertEqual(result["error"]["code"], "EXECUTION_FAILED")
+                else:
+                    self.assertEqual(result["error"]["code"], "RESOURCE_RETURN_FAILED")
+                self.assertFalse(any(self.runtime.resources().values()))
+                events = [e for e in self.runtime.activity()["events"] if e["run_id"] == dance]
+                self.assertNotIn("returned", [e["kind"] for e in events])
+                self.assertEqual(events[-1]["message"], result["message"])
+        self.start_voice()
 
     def test_clean_provider_close_releases_audio_and_allows_new_session(self):
         owner = self.start_voice()

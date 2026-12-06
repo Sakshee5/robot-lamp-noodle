@@ -12,18 +12,24 @@ from .resources import Access
 
 
 class Run(StateChart):
+    allow_event_without_transition = False
     catch_errors_as_events = False
     acquiring = State(initial=True)
     running = State()
+    finalizing = State()
     success = State(final=True)
     canceled = State(final=True)
     failed = State(final=True)
 
     start = acquiring.to(running)
     next_cycle = running.to.itself(internal=True)
-    complete = running.to(success)
-    cancel = running.to(canceled)
+    complete = running.to(finalizing)
+    cancel = running.to(finalizing)
     fail = acquiring.to(failed) | running.to(failed)
+    # Release happens on exit from running. Choose the outcome after cleanup.
+    finalizing.to(failed, cond="error")
+    finalizing.to(canceled, cond="cancel_reason")
+    finalizing.to(success)
 
     def __init__(self, action, arguments, binding, cycles, sdk_arguments, board):
         self.observations_since = monotonic()
@@ -38,6 +44,8 @@ class Run(StateChart):
         self.duration_s = 0.0
         self.result = None
         self.error = None
+        self.cancel_reason = None
+        self.failed_returns = {}
         self.pending_phases = deque()
         super().__init__()
 
@@ -64,7 +72,8 @@ class Run(StateChart):
             record("precondition", condition=name, limit=limit, passed=check.passed,
                    reason=check.reason, **check.evidence)
             if not check.passed:
-                self.error = {"code": "PRECONDITION_FAILED", "message": check.reason}
+                self.error = {"code": "PRECONDITION_FAILED",
+                              "message": check.reason or f"Precondition {name} failed (limit {limit})."}
                 self.fail()
                 return
             self.sdk_arguments.update(check.arguments)
@@ -103,7 +112,19 @@ class Run(StateChart):
         return state
 
     def on_exit_running(self):
-        self.board.release(self.run_id)
+        self.failed_returns = self.board.release(self.run_id)
+        for reasons in self.failed_returns.values():
+            for reason in reasons:
+                self.record_failure(reason, code="RESOURCE_RETURN_FAILED")
+
+    def record_failure(self, message, *, code="EXECUTION_FAILED"):
+        if self.error is None:
+            self.error = {"code": code, "message": message}
+        else:
+            self.error["message"] += f". {message}"
+
+    def on_cancel(self, reason="by request"):
+        self.cancel_reason = reason or "by request"
 
     def cancel_work(self):
         self.binding.cancel()
@@ -119,7 +140,7 @@ class Run(StateChart):
         else:
             message = {"ACQUIRING": f"Requesting resources for {name}.",
                        "RUNNING": f"Started {name}.", "SUCCESS": f"Finished {name}.",
-                       "CANCELED": f"Canceled {name}."}[status]
+                       "CANCELED": f"Canceled {name} {self.cancel_reason}."}[status]
         return {"run_id": self.run_id, "action": self.action,
                 "arguments": deepcopy(self.arguments), "status": status, "message": message,
                 "claims": dict(self.claims), "duration_s": self.duration_s,

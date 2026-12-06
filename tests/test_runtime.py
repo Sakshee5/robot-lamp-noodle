@@ -3,6 +3,8 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock, patch
 
+from statemachine.exceptions import TransitionNotAllowed
+
 from adapters.lamp import LAMP_RESOURCE_BY_OUTPUT
 from robot_profiles.lamp import lamp_profile
 from robot_sdk import Lamp
@@ -12,9 +14,25 @@ from runtime import Runtime
 from runtime.behaviors.definition import Behavior
 from runtime.behaviors.catalog import MOTION_AND_LIGHT
 from runtime.resources import Access, ResourceBoard
+from runtime.run import Run
 
 
 class ResourceBoardTest(unittest.TestCase):
+    def test_release_finishes_other_returns_after_one_lender_fails(self):
+        board = ResourceBoard(("speaker", "other", "motion"))
+        speaker = Mock(side_effect=[None, OSError("device unavailable")])
+        other = Mock()
+        for resource, switch in [("speaker", speaker), ("other", other)]:
+            board.acquire(resource, {resource: Access.WRITE}, lend={resource: switch})
+        claims = dict.fromkeys(("speaker", "other", "motion"), Access.WRITE)
+        self.assertFalse(board.acquire("dance", claims, borrow={"speaker", "other"}))
+        self.assertEqual(board.release("dance"), {"speaker": ["Could not return speaker: device unavailable"]})
+        self.assertEqual(board.snapshot(), {"speaker": {}, "other": {"other": Access.WRITE}, "motion": {}})
+        self.assertEqual([call.args for call in other.call_args_list], [(False,), (True,)])
+        self.assertFalse(board.acquire("next", {"speaker": Access.WRITE}))
+        self.assertEqual(board.release("next"), {})
+        self.assertEqual(speaker.call_count, 2)
+
     def test_idle_writer_yields_to_readers_and_waits_for_the_last_release(self):
         now = 0
         pause = Mock()
@@ -321,6 +339,60 @@ class RuntimeTest(unittest.TestCase):
         light = self.runtime.run_behavior("set_light", {"brightness": 0.6})
         self.assertEqual(light["status"], "SUCCESS")
         self.assertEqual(self.runtime.resources()["lamp.led"], {})
+
+    def test_invalid_internal_transitions_raise_and_leave_state_intact(self):
+        board = ResourceBoard(("lamp.motion",))
+        binding = self.runtime.profile.bindings["nod"]
+        run = Run("nod", {}, binding, 1, {}, board)
+        with self.assertRaises(TransitionNotAllowed):
+            run.complete()
+        self.assertTrue(run.acquiring.is_active)
+        run.admit([])
+        with self.assertRaises(TransitionNotAllowed):
+            run.start()
+        self.assertTrue(board.owns(run.run_id, "lamp.motion"))
+        run.complete()
+        with self.assertRaises(TransitionNotAllowed):
+            run.cancel()
+        self.assertTrue(run.success.is_active)
+
+    def test_cancel_of_archived_runs_returns_original_receipt_without_new_events(self):
+        success = self.runtime.run_behavior("set_light", {"brightness": 0.5})
+        nod = self.runtime.run_behavior("nod")
+        failed = self.runtime.run_behavior("nod")
+        canceled = self.runtime.cancel(nod["run_id"])
+        self.assertIn("by request", canceled["message"])
+        self.assertIsNone(canceled["error"])
+        cursor = self.runtime.activity()["sequence"]
+        for receipt in (success, failed, canceled):
+            with self.subTest(status=receipt["status"]):
+                self.assertEqual(self.runtime.execute("cancel_run", {"run_id": receipt["run_id"]}), receipt)
+        self.assertIsNone(self.runtime.activity(cursor))
+
+    def test_stop_and_shutdown_report_the_cancel_source_in_the_trace(self):
+        for reason in ("by the stop command", "during runtime shutdown"):
+            with self.subTest(reason=reason):
+                run = self.runtime.run_behavior("nod")
+                if reason == "by the stop command":
+                    self.runtime.execute("stop", {})
+                else:
+                    self.runtime.close()
+                receipt = self.runtime.get(run["run_id"])
+                self.assertEqual(receipt["status"], "CANCELED")
+                self.assertIn(reason, receipt["message"])
+                event, = [e for e in self.runtime.activity()["events"]
+                          if e["run_id"] == run["run_id"] and e["kind"] == "canceled"]
+                self.assertEqual(event["message"], receipt["message"])
+
+    def test_sdk_timeout_and_cleanup_failure_keep_both_reasons(self):
+        with patch.object(self.lamp, "execute", side_effect=TimeoutError()), \
+                patch.object(self.lamp, "freeze", side_effect=OSError("driver unavailable")), \
+                self.assertLogs("runtime.controller", level="ERROR"):
+            run = self.runtime.run_behavior("nod")
+        self.assertEqual(run["error"], {"code": "EXECUTION_FAILED",
+                         "message": "Operation timed out. Could not cancel SDK work: driver unavailable"})
+        self.assertEqual(self.runtime.activity()["events"][-1]["message"], run["message"])
+        self.assertFalse(any(self.runtime.resources().values()))
 
     def test_sdk_failure_releases_its_resources(self):
         with patch.object(self.lamp, "execute", side_effect=RuntimeError("driver failed")), \

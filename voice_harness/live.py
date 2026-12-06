@@ -11,6 +11,8 @@ from threading import Event, Thread
 
 from websockets.asyncio.client import connect
 
+from contracts.errors import exception_reason
+
 
 URL = "wss://api.openai.com/v1/live/sessions"
 PROMPTS = Path(__file__).with_name("prompts")
@@ -29,7 +31,10 @@ def session_start(tools, sample_rate):
 def decode(message):
     event = json.loads(message)
     if event["type"] == "error":
-        raise RuntimeError(f"GPT-Live error: {event.get('error', {}).get('code', 'unknown')}")
+        error = event.get("error", {})
+        detail = error.get("message")
+        code = error.get("code", "unknown")
+        raise RuntimeError(f"GPT-Live error: {code}" + (f" ({detail})" if detail else ""))
     return event
 
 
@@ -115,7 +120,7 @@ class LiveWorker:
         self.worker.start()
         self.ready.wait()
         if self.error is not None:
-            raise RuntimeError(f"Could not start GPT-Live: {self.error}") from self.error
+            raise RuntimeError(f"Could not start GPT-Live: {exception_reason(self.error)}") from self.error
 
     def _run(self):
         async def main():
@@ -136,7 +141,7 @@ class LiveWorker:
         if self.worker.is_alive():
             return True
         if self.error is not None:
-            raise RuntimeError(f"Voice connection failed: {self.error}") from self.error
+            raise RuntimeError(f"Voice connection failed: {exception_reason(self.error)}") from self.error
         return False
 
     def close(self):

@@ -3,10 +3,19 @@
 from enum import Enum
 from time import monotonic
 
+from contracts.errors import exception_reason
+
 
 class Access(str, Enum):
     READ = "read"
     WRITE = "write"
+
+
+class HandoffRollbackError(RuntimeError):
+    def __init__(self, cause, failed_returns):
+        self.failed_returns = failed_returns
+        details = [reason for reasons in failed_returns.values() for reason in reasons]
+        super().__init__(". ".join([exception_reason(cause), *details]))
 
 
 class ResourceBoard:
@@ -65,12 +74,15 @@ class ResourceBoard:
             pause()
         paused_lenders = []
         try:
-            for _, switch in transfers.values():
+            for resource, (_, switch) in transfers.items():
                 switch(False)
-                paused_lenders.append(switch)
-        except Exception:
-            for resume in reversed(paused_lenders):
-                resume(True)
+                paused_lenders.append(resource)
+        except Exception as exc:
+            failed_returns = {}
+            for resource in reversed(paused_lenders):
+                self._resume_lender(resource, failed_returns)
+            if failed_returns:
+                raise HandoffRollbackError(exc, failed_returns) from exc
             raise
         for resource, (owner, _) in transfers.items():
             del self._owners[resource][owner]
@@ -88,14 +100,25 @@ class ResourceBoard:
                 self._on_handoff("lent", resource, run_id, owner)
         return {}
 
+    def _resume_lender(self, resource, failed_returns):
+        owner, switch = self._lenders[resource]
+        try:
+            switch(True)
+        except Exception as exc:
+            del self._lenders[resource]
+            reason = f"Could not return {resource}: {exception_reason(exc)}"
+            failed_returns.setdefault(owner, []).append(reason)
+            return False
+        return True
+
     def release(self, run_id):
+        failed_returns = {}
         for resource, owners in self._owners.items():
             lender = self._lenders.get(resource)
             if lender and lender[0] == run_id:
                 del self._lenders[resource]
-            elif lender and run_id in owners:
-                owner, switch = lender
-                switch(True)
+            elif lender and run_id in owners and self._resume_lender(resource, failed_returns):
+                owner = lender[0]
                 owners[owner] = Access.WRITE
                 if self._on_handoff:
                     self._on_handoff("returned", resource, run_id, owner)
@@ -104,6 +127,7 @@ class ResourceBoard:
                 if not owners:
                     self._free_since[resource] = self._clock()
                     self._idle_owners.pop(resource, None)
+        return failed_returns
 
     def snapshot(self):
         return {resource: dict(owners) for resource, owners in self._owners.items()}

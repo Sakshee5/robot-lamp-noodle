@@ -37,6 +37,8 @@ class RunActivity:
         if result["error"]:
             details["error_code"] = result["error"]["code"]
             details["blockers"] = result["error"].get("owners", {})
+        if result["status"] in ("CANCELED", "FAILED"):
+            details["message"] = result["message"]
         self.record(run_id, result["status"].lower(), **details)
         del self._runs[run_id]
 

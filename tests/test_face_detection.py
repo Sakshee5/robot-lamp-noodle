@@ -29,12 +29,10 @@ class EncounterTest(TestCase):
         self.samples(206, 218)
         self.assertEqual(self.samples(219, 225, frontal=True), [221])
 
-    def test_return_in_cooldown_stays_suppressed_until_another_encounter(self):
+    def test_return_after_three_seconds_absent_raises_another_alert(self):
         self.assertEqual(self.samples(0, 4, frontal=True), [2])
-        self.samples(5, 20)
-        self.assertEqual(self.samples(21, 150, frontal=True), [])
-        self.samples(151, 165)
-        self.assertEqual(self.samples(166, 170, frontal=True), [168])
+        self.samples(5, 17)  # Three seconds between the first and last empty samples.
+        self.assertEqual(self.samples(18, 40, frontal=True), [20])
 
     def test_duplicate_old_or_missing_frames_do_not_prove_dwell_or_departure(self):
         self.samples(0, 1, frontal=True)

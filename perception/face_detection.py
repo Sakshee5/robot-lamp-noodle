@@ -10,7 +10,6 @@ import cv2
 class Encounter:
     dwell_s = 0.5
     absence_s = 3.0
-    cooldown_s = 30.0
     max_sample_gap_s = 1.0
 
     def __init__(self):
@@ -18,7 +17,6 @@ class Encounter:
         self.frontal_since = None
         self.absent_since = None
         self.latched = False
-        self.next_alert = 0.0
 
     def observe(self, timestamp, frontal, present):
         if self.last_sample is not None:
@@ -42,9 +40,6 @@ class Encounter:
         if self.latched or timestamp - self.frontal_since < self.dwell_s:
             return False
         self.latched = True
-        if timestamp < self.next_alert:
-            return False
-        self.next_alert = timestamp + self.cooldown_s
         return True
 
 

@@ -10,11 +10,12 @@ from threading import Lock
 from time import monotonic, time
 
 from contracts.action_schema import validate
+from contracts.errors import exception_reason
 
 from .activity import RunActivity
 from .run import Run
 from .profile import RobotProfile
-from .resources import ResourceBoard
+from .resources import HandoffRollbackError, ResourceBoard
 
 
 class Runtime:
@@ -54,7 +55,7 @@ class Runtime:
                 return
             self._closed = True
             try:
-                self._cancel_all()
+                self._cancel_all("during runtime shutdown")
             finally:
                 self._sessions.close()
 
@@ -65,8 +66,21 @@ class Runtime:
                 self._activity.record(run.run_id, kind, timestamp=time() - (monotonic() - observed_at))
                 self._observations.append((kind, observed_at, run.run_id))
 
+    def on_exit_running(self, machine):
+        # A worker can emit a final observation while its cancel callback joins it.
+        try:
+            self._record_observations(machine)
+        except Exception as exc:
+            machine.record_failure(f"Could not collect final observations: {exception_reason(exc)}")
+
     def _active_behavior(self, name):
         return next((run for run in self._active.values() if run.arguments.get("name") == name), None)
+
+    def _active_runs(self):
+        # A failed resource return can retire another run during this pass.
+        for run_id in tuple(self._active):
+            if run_id in self._active:
+                yield self._active[run_id]
 
     def _record_phases(self, run):
         if run.pending_phases:
@@ -89,7 +103,7 @@ class Runtime:
         observations, self._observations = self._observations, []
         for kind, observed_at, source in observations:
             active_names = {run.arguments.get("name") for run in self._active.values()}
-            for run in list(self._active.values()):
+            for run in self._active_runs():
                 if observed_at >= run.observations_since:
                     self._deliver(run, kind, observed_at)
             for name, arguments in self._event_starts.get(kind, ()):
@@ -126,21 +140,24 @@ class Runtime:
                     for name, arguments in self.profile.startup_behaviors if self._active_behavior(name) is None]
 
     def _archive(self, run):
-        if self._active.pop(run.run_id, None) is not None:
-            # A worker may have emitted its last observation while cancel() joined it.
-            self._record_observations(run)
+        self._active.pop(run.run_id, None)
         result = run.snapshot()
         self._activity.finish(result)
         self._history[run.run_id] = result
         if len(self._history) > self.history_limit:
             self._history.popitem(last=False)
+        for lender_id, reasons in run.failed_returns.items():
+            lender = self._active.get(lender_id)
+            if lender is not None:
+                self._fail(lender, RuntimeError(". ".join(reasons)), code="RESOURCE_RETURN_FAILED")
+                self._archive(lender)
         return deepcopy(result)
 
     def _refresh(self, *, allow_starts=True):
         if self._closed:
             return self.profile.state()
         state = self.profile.state()
-        for run in list(self._active.values()):
+        for run in self._active_runs():
             try:
                 self._record_observations(run)
                 state = run.refresh(self.profile, state)
@@ -157,24 +174,28 @@ class Runtime:
             self._run_schedules()
             state = self.profile.state()
         # Service device-originated requests after reconciling terminal outcomes.
-        for run in list(self._active.values()):
+        for run in self._active_runs():
             if run.binding.service is not None:
                 try:
                     execute = partial(self._execute, parent_run_id=run.run_id)
                     run.binding.service(execute, self._lookup)
                 except Exception as exc:
-                    self._fail(run, exc)
-                    self._archive(run)
+                    if not run.is_terminated:
+                        self._fail(run, exc)
+                        self._archive(run)
                 state = self.profile.state()
         return state
 
-    def _fail(self, run, exc):
-        logging.getLogger(__name__).exception("Robot run %s failed", run.run_id)
+    def _fail(self, run, exc, *, code="EXECUTION_FAILED"):
+        reason = exception_reason(exc)
+        logging.getLogger(__name__).error("Robot run %s failed: %s", run.run_id, reason,
+                                          exc_info=exc)
+        run.record_failure(reason, code=code)
         try:
             run.cancel_work()
-        except Exception:
+        except Exception as cleanup_error:
             logging.getLogger(__name__).exception("Failed to cancel SDK work for run %s", run.run_id)
-        run.error = {"code": "EXECUTION_FAILED", "message": str(exc)}
+            run.record_failure(f"Could not cancel SDK work: {exception_reason(cleanup_error)}")
         run.fail()
 
     def state(self):
@@ -201,27 +222,27 @@ class Runtime:
             self._refresh()
             return self._lookup(run_id)
 
-    def _cancel(self, run):
+    def _cancel(self, run, reason):
         try:
             self._record_phases(run)
             run.cancel_work()
         except Exception as exc:
-            run.error = {"code": "EXECUTION_FAILED", "message": str(exc)}
+            run.record_failure(f"Could not cancel SDK work: {exception_reason(exc)}")
             run.fail()
         else:
-            run.cancel()
+            run.cancel(reason=reason)
         return self._archive(run)
 
-    def _cancel_all(self):
-        for run in list(self._active.values()):
-            self._cancel(run)
+    def _cancel_all(self, reason):
+        for run in self._active_runs():
+            self._cancel(run, reason)
         self._observations.clear()
 
     def cancel(self, run_id):
         with self._lock:
             self._refresh()
             if run_id in self._active:
-                return self._cancel(self._active[run_id])
+                return self._cancel(self._active[run_id], "by request")
             return self._lookup(run_id)
 
     def run_behavior(self, name, arguments=None):
@@ -242,6 +263,8 @@ class Runtime:
             return self._execute(action, arguments)
 
     def _execute(self, action, arguments, *, parent_run_id=None, call_id=None):
+        if parent_run_id is not None and parent_run_id not in self._active:
+            raise ValueError("Requesting run has ended")
         validate(arguments, self.actions[action]["parameters"])
         return self._start(action, arguments, trigger="explicit", parent_run_id=parent_run_id, call_id=call_id)
 
@@ -258,7 +281,9 @@ class Runtime:
         except Exception as exc:
             # A current owner failed to yield. The requesting run has no SDK work to cancel.
             logging.getLogger(__name__).exception("Could not admit run %s", run.run_id)
-            run.error = {"code": "EXECUTION_FAILED", "message": str(exc)}
+            if isinstance(exc, HandoffRollbackError):
+                run.failed_returns = exc.failed_returns
+            run.record_failure(f"Could not acquire resources: {exception_reason(exc)}")
             run.fail()
         if run.is_terminated:
             return self._archive(run)
@@ -271,12 +296,15 @@ class Runtime:
                 if run.is_terminated:
                     return self._archive(run)
             if action == "stop":
-                self._cancel_all()
+                self._cancel_all("by the stop command")
+            if binding.observations:
+                run.add_listener(self)
             run.play(self.profile.clock())
             self._record_phases(run)
             if run.duration_s == 0:
                 run.refresh(self.profile, self.profile.state())
-                self._record_observations(run)
+                if not run.is_terminated:
+                    self._record_observations(run)
         except Exception as exc:
             self._fail(run, exc)
         if run.is_terminated:
