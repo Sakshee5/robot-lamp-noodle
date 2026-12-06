@@ -33,7 +33,8 @@ class ApiTest(unittest.TestCase):
                 patch.object(MediaDevices, "capture_frame") as cls.capture_frame, \
                 patch("hardware_sdk.camera.Camera.open", autospec=True), \
                 patch("hardware_sdk.audio.AudioEndpoint.open", autospec=True):
-            profile = lamp_profile(Lamp(lambda: 0.0))
+            cls.devices = MediaDevices()
+            profile = lamp_profile(Lamp(lambda: 0.0), hardware=cls.devices)
         cls.server = RuntimeServer(("127.0.0.1", 0), Runtime(profile), lamp_viewer_model())
         cls.url = f"http://127.0.0.1:{cls.server.server_port}"
         cls.thread = threading.Thread(target=cls.server.serve_forever)
@@ -144,19 +145,30 @@ class ApiTest(unittest.TestCase):
         with self.request("/api/v1/actions") as response:
             actions = {entry["name"]: entry for entry in json.load(response)}
         self.assertEqual(actions["run_behavior"]["behaviors"]["capture_frame"]["claims"], {"camera.rgb": "read"})
+        self.assertEqual(actions["run_behavior"]["behaviors"]["capture_frame"]["preconditions"],
+                         {"max_frame_age_ms": 200})
         launch = self.capture_frame
         launch.reset_mock()
         operation = launch.return_value
         operation.duration_s = None
         operation.active.return_value = True
         operation.result = {"mime_type": "image/png", "data_base64": "AQ=="}
+        frame = object()
+        self.devices._camera.latest = (monotonic() - 1, frame)
+        with self.assertRaises(HTTPError) as stale:
+            self.action("run_behavior", name="capture_frame")
+        with stale.exception as response:
+            self.assertEqual(response.code, 409)
+            self.assertEqual(json.load(response)["error"]["code"], "PRECONDITION_FAILED")
+        launch.assert_not_called()
+        self.devices._camera.latest = (monotonic(), frame)
         capture = self.action("run_behavior", name="capture_frame")
         self.assertEqual(capture["status"], "RUNNING")
         with self.assertRaises(HTTPError) as denied:
             self.action("run_behavior", name="capture_frame")
         with denied.exception as response:
             self.assertEqual(response.code, 409)
-        launch.assert_called_once()
+        launch.assert_called_once_with(frame=frame)
         operation.active.return_value = False
         with self.request("/api/v1/runs/" + capture["run_id"]) as response:
             finished = json.load(response)

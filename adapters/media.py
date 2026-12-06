@@ -39,7 +39,7 @@ def bind_device_capability(capability: DeviceCapability) -> Binding:
     session = _DeviceSession(capability.launch)
     return Binding(description=capability.description, parameters=capability.parameters,
                    claims={capability.resource: Access.READ if capability.shared_read else Access.WRITE}, start=session.start,
-                   active=session.active, cancel=session.cancel, result=session.result)
+                   active=session.active, cancel=session.cancel, result=session.result, checks=capability.checks)
 
 
 @dataclass(frozen=True)

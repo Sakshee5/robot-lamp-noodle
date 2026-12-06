@@ -12,7 +12,7 @@ class Segment:
 
 
 class Timeline:
-    def __init__(self, initial, now, beats=(), speeds=None):
+    def __init__(self, initial, now, beats=(), speeds=None, *, phases=()):
         self.segments = []
         self.end = now
         self.final = dict(initial)
@@ -25,6 +25,7 @@ class Timeline:
             end = self.end + duration
             self.segments.append(Segment(self.end, end, self.final, target))
             self.end, self.final = end, target
+        self.phases = tuple((self.segments[beat].start, name) for beat, name in phases)
 
     def sample(self, now):
         for segment in self.segments:

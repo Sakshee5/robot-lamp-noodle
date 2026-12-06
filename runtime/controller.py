@@ -68,6 +68,13 @@ class Runtime:
     def _active_behavior(self, name):
         return next((run for run in self._active.values() if run.arguments.get("name") == name), None)
 
+    def _record_phases(self, run):
+        if run.pending_phases:
+            now = self.profile.clock()
+            while run.pending_phases and run.pending_phases[0][0] <= now:
+                started, name = run.pending_phases.popleft()
+                self._activity.record(run.run_id, "phase_started", phase=name, timestamp=time() - (now - started))
+
     def _deliver(self, run, kind, observed_at):
         handler = run.binding.on_observation.get(kind)
         if handler:
@@ -137,6 +144,7 @@ class Runtime:
             try:
                 self._record_observations(run)
                 state = run.refresh(self.profile, state)
+                self._record_phases(run)
             except Exception as exc:
                 self._fail(run, exc)
                 state = self.profile.state()
@@ -195,6 +203,7 @@ class Runtime:
 
     def _cancel(self, run):
         try:
+            self._record_phases(run)
             run.cancel_work()
         except Exception as exc:
             run.error = {"code": "EXECUTION_FAILED", "message": str(exc)}
@@ -256,9 +265,15 @@ class Runtime:
         self._activity.record(run.run_id, "admitted")
 
         try:
+            if action == "run_behavior":
+                run.check_preconditions(self.profile.behaviors[name].preconditions,
+                                        partial(self._activity.record, run.run_id))
+                if run.is_terminated:
+                    return self._archive(run)
             if action == "stop":
                 self._cancel_all()
             run.play(self.profile.clock())
+            self._record_phases(run)
             if run.duration_s == 0:
                 run.refresh(self.profile, self.profile.state())
                 self._record_observations(run)

@@ -96,7 +96,7 @@ class RuntimeRequestHandler(BaseHTTPRequestHandler):
             return self.json(400, {"error": str(exc)})
         code = 200
         if result["status"] == "FAILED" and action != "cancel_run":
-            code = 409 if result["error"]["code"] == "RESOURCE_BUSY" else 500
+            code = 409 if result["error"]["code"] in ("RESOURCE_BUSY", "PRECONDITION_FAILED") else 500
         self.json(code, result)
 
     def start_stream(self):

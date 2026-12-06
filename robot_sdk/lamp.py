@@ -87,7 +87,7 @@ class Lamp:
                 for duration, targets in beats:
                     validate({"joints": targets, "duration_s": duration},
                              self.capabilities["move_joints"].parameters)
-                tracks[output] = Timeline(start, now, beats, self.speeds)
+                tracks[output] = Timeline(start, now, beats, self.speeds, phases=composition.motion_phases)
             elif output == Output.LIGHT:
                 start = self.light.sample(now)
                 beats = score(start)
@@ -117,4 +117,7 @@ class Lamp:
         with self.lock:
             now = self.clock() if start_at is None else start_at
             end = capability.execute(arguments, now)
-            return {"action": action, "duration_s": end - now}
+            result = {"action": action, "duration_s": end - now}
+            if Output.MOTION in capability.outputs and self.motion.phases:
+                result["phases"] = self.motion.phases
+            return result

@@ -8,6 +8,8 @@ from time import monotonic
 
 import cv2
 
+from contracts.preconditions import CAPTURE_MAX_FRAME_AGE_MS, CheckResult
+
 
 @dataclass
 class Snapshot:
@@ -85,8 +87,24 @@ class Camera:
             raise RuntimeError("no recent webcam frame")
         return timestamp, frame
 
-    def capture(self):
-        _, frame = self.latest_frame()
+    def check_frame_age(self, limit_ms):
+        with self.lock:
+            if self.latest is None:
+                return CheckResult(False, {"frame_age_ms": None}, reason=self.error)
+            timestamp, frame = self.latest
+            now = monotonic()
+        age_ms = (now - timestamp) * 1000
+        evidence = {"frame_age_ms": age_ms}
+        if now > timestamp + limit_ms / 1000:
+            return CheckResult(False, evidence, reason=f"Webcam frame exceeds {limit_ms} ms")
+        return CheckResult(True, evidence, arguments={"frame": frame})
+
+    def capture(self, frame=None):
+        if frame is None:
+            check = self.check_frame_age(CAPTURE_MAX_FRAME_AGE_MS)
+            if not check.passed:
+                raise RuntimeError(check.reason)
+            frame = check.arguments["frame"]
         height, width = frame.shape[:2]
         scale = min(320 / width, 240 / height)
         image = cv2.resize(frame, (max(1, round(width * scale)), max(1, round(height * scale))))

@@ -68,6 +68,48 @@ class RuntimeTest(unittest.TestCase):
         self.lamp = Lamp(lambda: self.now)
         self.runtime = Runtime(lamp_profile(self.lamp, hardware=None))
 
+    def test_spin_holds_motion_from_neutral_preparation_through_sweep(self):
+        rest = self.runtime.state()["joints_deg"]
+        away = {"base.yaw": 60, "head.pitch": 10}
+        self.now += self.runtime.run_behavior("move_joints", {"joints": away})["duration_s"]
+        prep = max(1.5 * abs(angle - rest[joint]) / self.lamp.speeds[joint] for joint, angle in away.items())
+        start = self.now
+        run = self.runtime.run_behavior("spin")
+
+        def phases():
+            return [e["phase"] for e in self.runtime.activity()["events"]
+                    if e["run_id"] == run["run_id"] and e["kind"] == "phase_started"]
+
+        self.assertEqual(phases(), ["neutral"])
+        self.now += prep / 2
+        self.assertAlmostEqual(self.runtime.state()["joints_deg"]["base.yaw"], 30)
+        self.assertEqual(self.runtime.run_behavior("nod")["error"]["owners"], {"lamp.motion": [run["run_id"]]})
+        self.now = start + prep
+        self.assertEqual(self.runtime.state()["joints_deg"], rest)
+        self.assertEqual(phases(), ["neutral", "sweep"])
+        self.assertEqual(self.runtime.resources()["lamp.motion"], {run["run_id"]: "write"})
+        self.now += .5
+        self.assertLess(self.runtime.state()["joints_deg"]["base.yaw"], 0)
+        self.now = start + run["duration_s"]
+        self.assertEqual(self.runtime.get(run["run_id"])["status"], "SUCCESS")
+        self.assertTrue(self.runtime.state()["is_neutral"])
+        self.assertEqual(phases(), ["neutral", "sweep"])
+        run = self.runtime.run_behavior("spin")
+        self.assertEqual(phases(), ["neutral", "sweep"])
+
+    def test_canceling_spin_during_preparation_never_starts_the_sweep(self):
+        self.now += self.runtime.run_behavior("droop")["duration_s"]
+        run = self.runtime.run_behavior("spin")
+        self.now += .1
+        pose = self.runtime.state()["joints_deg"]
+        self.assertEqual(self.runtime.cancel(run["run_id"])["status"], "CANCELED")
+        self.now += run["duration_s"]
+        self.assertEqual(self.runtime.state()["joints_deg"], pose)
+        events = [e for e in self.runtime.activity()["events"] if e["run_id"] == run["run_id"]]
+        self.assertEqual([e["kind"] for e in events], ["requested", "admitted", "phase_started", "canceled"])
+        self.assertEqual(events[2]["phase"], "neutral")
+        self.assertFalse(self.runtime.resources()["lamp.motion"])
+
     def test_acknowledge_keeps_one_owner_through_three_complete_sdk_nods(self):
         start = self.runtime.state()["joints_deg"]
         with patch.object(self.lamp, "execute", wraps=self.lamp.execute) as execute:

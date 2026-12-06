@@ -1,8 +1,10 @@
 """The capabilities a peripheral driver can supply to any robot."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import ContextManager, Protocol
+
+from contracts.preconditions import CheckResult
 
 
 class DeviceOperation(Protocol):
@@ -22,6 +24,7 @@ class DeviceCapability:
     launch: Callable[..., DeviceOperation]
     open_session: Callable[[], ContextManager] | None = None
     shared_read: bool = False
+    checks: dict[str, Callable[..., CheckResult]] = field(default_factory=dict)
 
 
 def device_sessions(capabilities):

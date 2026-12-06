@@ -36,8 +36,8 @@ def droop(start):
 
 
 def spin(start):
-    return [(1.2, {"base.yaw": -100}), (2.5, {"base.yaw": 100}),
-            (1.2, {"base.yaw": start["base.yaw"]})]
+    return [*neutral(start), (1.2, {"base.yaw": -100}), (2.5, {"base.yaw": 100}),
+            (1.2, {"base.yaw": NEUTRAL_POSE_DEG["base.yaw"]})]
 
 
 def excited(start):
@@ -98,7 +98,8 @@ GESTURES = {item.name: item for item in (
     Composition("greet_person", {Output.MOTION: look_at_screen, Output.LIGHT: greeting_blink},
                 light_after_motion_beats=2, description="Face the viewer, blink a hello, then settle at rest."),
     Composition("droop", {Output.MOTION: droop}, description="Lower the shade into a slouch and hold it."),
-    Composition("spin", {Output.MOTION: spin}, description="Sweep the base left and right, then return to its starting angle."),
+    Composition("spin", {Output.MOTION: spin}, description="Move to neutral, sweep the base left and right, then return to neutral.",
+                motion_phases=((0, "neutral"), (1, "sweep"))),
     Composition("dance_gangnam", {Output.MOTION: gangnam_bounce, Output.LIGHT: gangnam_lights},
                 description="Dance the Gangnam Style hook with bouncing side steps and flashes of light."),
     UPTOWN_FUNK,

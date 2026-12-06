@@ -1,5 +1,6 @@
 import unittest
 from contextlib import contextmanager
+from time import monotonic
 from unittest.mock import Mock, patch
 
 from adapters.media import HardwareAdapter
@@ -227,11 +228,13 @@ class LampProfileTest(unittest.TestCase):
         frame.active.return_value = True
         frame.result = {"mime_type": "image/png", "data_base64": "AQ=="}
         runtime = Runtime(lamp_profile(hardware=devices))
+        image = object()
+        devices._camera.latest = (monotonic(), image)
         capture = runtime.run_behavior("capture_frame")
         self.assertIsNone(capture["duration_s"])
         conflict = runtime.run_behavior("capture_frame")
         self.assertEqual(conflict["error"]["owners"], {"camera.rgb": [capture["run_id"]]})
-        devices.capture_frame.assert_called_once_with()
+        devices.capture_frame.assert_called_once_with(frame=image)
         speech = runtime.run_behavior("speak", {"text": "Hi"})
         devices.speak.assert_called_once_with(text="Hi")
         self.assertEqual(runtime.cancel(speech["run_id"])["status"], "CANCELED")
@@ -277,6 +280,8 @@ class LampProfileTest(unittest.TestCase):
                       "scan": Behavior("scan", requires={"lidar.range": Access.WRITE})}
         runtime = Runtime(lamp_profile(hardware=hardware, repertoire=repertoire))
         self.addCleanup(runtime.close)
+        # This driver supports an unchecked peek but cannot enforce the built-in capture contract.
+        self.assertNotIn("capture_frame", runtime.profile.behaviors)
         peek = runtime.run_behavior("peek")
         sweep = runtime.run_behavior("scan")
         self.assertEqual(runtime.get(peek["run_id"])["result"], {"frame": 1})

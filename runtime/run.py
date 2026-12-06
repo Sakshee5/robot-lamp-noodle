@@ -1,11 +1,13 @@
 """Shared admission and ownership lifecycle for behavior runs."""
 
+from collections import deque
 from copy import deepcopy
 from time import monotonic
 from uuid import uuid4
 
 from statemachine import State, StateChart
 
+from .bindings import PhasedPlayback
 from .resources import Access
 
 
@@ -36,6 +38,7 @@ class Run(StateChart):
         self.duration_s = 0.0
         self.result = None
         self.error = None
+        self.pending_phases = deque()
         super().__init__()
 
     def acquire(self, peers):
@@ -55,6 +58,17 @@ class Run(StateChart):
         else:
             self.start()
 
+    def check_preconditions(self, conditions, record):
+        for name, limit in conditions.items():
+            check = self.binding.checks[name](limit)
+            record("precondition", condition=name, limit=limit, passed=check.passed,
+                   reason=check.reason, **check.evidence)
+            if not check.passed:
+                self.error = {"code": "PRECONDITION_FAILED", "message": check.reason}
+                self.fail()
+                return
+            self.sdk_arguments.update(check.arguments)
+
     def play(self, now):
         self.next_start = now
         cycles = self.remaining
@@ -64,7 +78,12 @@ class Run(StateChart):
             self.duration_s = round(self.duration_s * cycles, 9)
 
     def on_next_cycle(self):
-        self.cycle_duration = self.binding.start(self.sdk_arguments, self.next_start)
+        playback = self.binding.start(self.sdk_arguments, self.next_start)
+        if isinstance(playback, PhasedPlayback):
+            self.pending_phases.extend(playback.phases)
+            self.cycle_duration = playback.duration_s
+        else:
+            self.cycle_duration = playback
         if self.cycle_duration is not None:
             self.next_start += self.cycle_duration
         self.remaining -= 1

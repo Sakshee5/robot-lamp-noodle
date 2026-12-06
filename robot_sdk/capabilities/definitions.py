@@ -21,6 +21,8 @@ class Composition:
     # A light cue can wait for a speed-limited motion beat to finish.
     light_after_motion_beats: int = 0
     description: str = ""
+    # (first motion beat, phase name) in playback order.
+    motion_phases: tuple[tuple[int, str], ...] = ()
 
 
 @dataclass(frozen=True)

@@ -1,5 +1,6 @@
 """Built-in behavior contracts. Body roles are mapped to physical resources by each robot."""
 
+from contracts.preconditions import CAPTURE_MAX_FRAME_AGE_MS
 from contracts.resource_names import AUDIO_INPUT, AUDIO_OUTPUT, BODY_LIGHT, BODY_MOTION, CAMERA_RGB
 from .definition import Behavior
 from .idle_motion import IdleMotion
@@ -14,7 +15,8 @@ CAMERA = {CAMERA_RGB: Access.READ}
 BUILTIN_BEHAVIORS = {
     "acknowledge": Behavior("nod", cycles=3, requires=MOTION),
     "blink": Behavior("blink", cycles=3, adjustable_cycles=True, requires=LIGHT),
-    "capture_frame": Behavior("capture_frame", requires=CAMERA),
+    "capture_frame": Behavior("capture_frame", requires=CAMERA,
+                              preconditions={"max_frame_age_ms": CAPTURE_MAX_FRAME_AGE_MS}),
     "curious": Behavior("curious", requires=MOTION),
     "dance_gangnam": Behavior("dance_gangnam", requires=MOTION_AND_LIGHT, optional_borrow=(AUDIO_OUTPUT,)),
     "dance_stayin_alive": Behavior("dance_stayin_alive", requires=MOTION_AND_LIGHT, optional_borrow=(AUDIO_OUTPUT,)),

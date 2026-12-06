@@ -19,6 +19,48 @@ from runtime import Runtime
 
 
 class MediaSDKTest(unittest.TestCase):
+    def test_sdk_capture_rejects_a_stale_frame_that_perception_can_still_read(self):
+        devices = MediaDevices()
+        camera = devices._camera
+        image = np.zeros((2, 2, 3), np.uint8)
+        camera.latest = (1.0, image)
+        with patch("hardware_sdk.camera.monotonic", return_value=1.25):
+            self.assertIs(devices.latest_camera_frame()[1], image)
+            with self.assertRaisesRegex(RuntimeError, "200 ms"):
+                devices.capture_frame()
+
+    def test_capture_traces_the_age_and_outcome_for_the_exact_frame_it_encodes(self):
+        devices = MediaDevices(microphone=None, speaker=None)
+        camera = devices._camera
+        frame = np.full((3, 4, 3), 57, dtype=np.uint8)
+        with patch.object(camera, "open"):
+            runtime = Runtime(lamp_profile(hardware=devices))
+        self.addCleanup(runtime.close)
+        for age_ms, passed in [(None, False), (3200, False), (200.001, False), (200, True), (0, True)]:
+            with self.subTest(age_ms=age_ms):
+                camera.latest = None if age_ms is None else (0.0, frame)
+                with patch("hardware_sdk.camera.monotonic", return_value=(age_ms or 0) / 1000), \
+                        patch.object(camera, "latest_frame", side_effect=AssertionError("frame read twice")), \
+                        patch("hardware_sdk.camera.cv2.imencode", wraps=cv2.imencode) as encode:
+                    run = runtime.run_behavior("capture_frame")
+                events = [e for e in runtime.activity()["events"] if e["run_id"] == run["run_id"]]
+                self.assertEqual([e["kind"] for e in events],
+                                 ["requested", "admitted", "precondition", "success" if passed else "failed"])
+                check = events[2]
+                self.assertEqual((check["condition"], check["limit"], check["passed"]),
+                                 ("max_frame_age_ms", 200, passed))
+                if age_ms is None:
+                    self.assertIsNone(check["frame_age_ms"])
+                else:
+                    self.assertAlmostEqual(check["frame_age_ms"], age_ms)
+                if passed:
+                    encode.assert_called_once()
+                    self.assertTrue(np.all(encode.call_args.args[1] == 57))
+                else:
+                    encode.assert_not_called()
+                    self.assertEqual(run["error"]["code"], "PRECONDITION_FAILED")
+                self.assertFalse(runtime.resources()["camera.rgb"])
+
     def test_camera_opens_once_and_multiple_actions_return_latest_png(self):
         devices = MediaDevices(microphone=None, speaker=None)
         camera = Mock()

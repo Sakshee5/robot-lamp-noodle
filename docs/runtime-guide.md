@@ -107,7 +107,7 @@ A startup warning identifies any configured endpoint that could not open. Other 
 
 | Resource | Behavior name | Behavior arguments | On success |
 |---|---|---|---|
-| `camera.rgb` | `capture_frame` | `{}` | One RGB PNG scaled to fit 320 × 240 |
+| `camera.rgb` | `capture_frame` | `{}` | One RGB PNG from a frame at most 200 ms old, scaled to fit 320 × 240 |
 | `camera.rgb` | `detect_person` | `{}` | Runs until canceled or the camera fails. Shares the camera with snapshots. |
 | `audio.input` | `record_audio` | `{"duration_s": 1}` | Mono 16 kHz, 16-bit PCM WAV. Accepts 0.1–5 seconds |
 | `audio.output` | `speak` | `{"text": "Hello!"}` | Finishes after local speech playback |

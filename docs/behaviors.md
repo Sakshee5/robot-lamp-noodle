@@ -25,7 +25,7 @@ The dances require motion and light. They also claim the speaker when configured
 |---|---|---:|---|
 | `nod` | Dip the shade 22° and return | 0.95 | Motion |
 | `acknowledge` | Play three SDK nods back to back, holding motion for the whole runtime behavior | 2.85 | Motion |
-| `spin` | Sweep the base to −100°, across to +100°, and back to its starting angle once | 6.98 | Motion |
+| `spin` | Move all joints to neutral, sweep the base to −100° and +100°, then return to neutral | 6.98 | Motion |
 | `neutral` | Return all joints to the startup pose and hold it | 0.00 | Motion |
 | `pulse` | Fade to dark, full, and back three times | 5.70 | LED |
 | `blink` | Blink three times, then restore the starting brightness | 1.08 | LED |
@@ -42,6 +42,12 @@ The dances require motion and light. They also claim the speaker when configured
 Call `lamp.execute("neutral", {})` in the SDK or send `{"name":"neutral"}` to `run_behavior` through the API. The return takes as long as the joint speed limits require and finishes immediately when already neutral. State reports `is_neutral: true` whenever motion is idle and all joints are at their startup angles, including while a light effect plays.
 
 The dances and emotional reactions return to the pose they started in. Motion-only gestures can run alongside a separate LED effect. With `{"cycles":1}` in the behavior arguments, `pulse` fades to dark, up to full, then back to the previous brightness in 1.90 s. `blink` snaps off for 0.18 s and on for 0.18 s, then restores the previous brightness.
+
+## Reading capture and spin traces
+
+`capture_frame` checks the latest frame after acquiring the camera. The request trace shows its age, the 200 ms limit, and whether it passed. A frame exactly 200 ms old passes. A stale or missing frame fails the run immediately. On success the SDK encodes the frame it checked. Face detection keeps its own sampling policy.
+
+`spin` holds the joints throughout its `neutral` and `sweep` phases. The trace records when each phase begins on the motion timeline. From neutral both begin immediately. From another pose the sweep waits for the joints to reach neutral at their configured speeds. Canceling during preparation freezes the current pose.
 
 ## Try the musical dances
 

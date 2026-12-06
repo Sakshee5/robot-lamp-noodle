@@ -99,6 +99,7 @@ class RobotProfile:
                 "claims": dict(binding.claims), "lend": sorted(binding.lend), "borrow": sorted(binding.borrow),
                 "statechart": behavior.statechart.__name__, "continuous": behavior.continuous,
                 "requires": dict(behavior.requires), "optional_borrow": list(behavior.optional_borrow),
+                "preconditions": deepcopy(behavior.preconditions),
                 "emits": sorted(binding.observations), "handles": sorted(binding.on_observation),
                 "on_startup": policy.launch is not None, "start_modes": list(behavior.start_modes),
                 "enabled_starts": enabled,

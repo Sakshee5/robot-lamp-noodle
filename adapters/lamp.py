@@ -6,7 +6,7 @@ from functools import partial
 from contracts.resource_names import BODY_LIGHT, BODY_MOTION, LAMP_LED, LAMP_MOTION
 from robot_sdk import Lamp
 from robot_sdk.capabilities.definitions import Capability, Output
-from runtime.bindings import Binding
+from runtime.bindings import Binding, PhasedPlayback
 from runtime.resources import Access
 
 
@@ -15,7 +15,10 @@ LAMP_RESOURCE_BY_OUTPUT = {Output.MOTION: LAMP_MOTION, Output.LIGHT: LAMP_LED}
 
 def _bind_capability(lamp: Lamp, capability: Capability) -> Binding:
     def start(arguments, start_at):
-        return lamp.execute(capability.name, arguments, start_at=start_at)["duration_s"]
+        result = lamp.execute(capability.name, arguments, start_at=start_at)
+        if "phases" in result:
+            return PhasedPlayback(result["duration_s"], result["phases"])
+        return result["duration_s"]
 
     # Stop must be admitted even when an active run owns the lamp outputs.
     claims = {} if capability.name == "stop" else {

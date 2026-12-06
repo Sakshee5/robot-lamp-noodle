@@ -3,7 +3,15 @@
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
+from contracts.preconditions import CheckResult
 from ..resources import Access
+
+
+@dataclass(frozen=True)
+class PhasedPlayback:
+    duration_s: float
+    # Phase starts on the same monotonic clock as the SDK timeline.
+    phases: tuple[tuple[float, str], ...]
 
 
 @dataclass(frozen=True)
@@ -11,8 +19,8 @@ class Binding:
     description: str
     parameters: dict
     claims: dict[str, Access]
-    # Return the planned duration, or None when only the device knows when it finishes.
-    start: Callable[[dict, float], float | None]
+    # Timed operations can also report phases. A device-driven duration is None.
+    start: Callable[[dict, float], float | None | PhasedPlayback]
     active: Callable[[dict], bool]
     cancel: Callable[[], None]
     result: Callable[[], dict | None] | None = None
@@ -23,6 +31,7 @@ class Binding:
     # Each source drains monotonic timestamps for its declared event kind.
     observations: dict[str, Callable[[], Iterable[float]]] = field(default_factory=dict)
     on_observation: dict[str, Callable[[float], None]] = field(default_factory=dict)
+    checks: dict[str, Callable[..., CheckResult]] = field(default_factory=dict)
 
     def __post_init__(self):
         if self.lend.keys() & self.borrow:

@@ -1,6 +1,6 @@
 """Portable behavior definitions. A profile binds each capability to its SDK."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from contracts.action_schema import fields, validate
 from ..resources import Access
@@ -22,6 +22,7 @@ class Behavior:
     continuous: bool = False
     emits: tuple[str, ...] = ()
     handles: tuple[str, ...] = ()
+    preconditions: dict = field(default_factory=dict)
 
     def __post_init__(self):
         if set(self.start_modes) - set(START_MODES):
@@ -41,7 +42,8 @@ class Behavior:
             if resource not in binding.claims or (mode == Access.WRITE and binding.claims[resource] != mode):
                 return False
         borrowed = binding.claims.keys() & self.optional_borrow
-        return (borrowed == binding.borrow and set(self.lends) == binding.lend.keys()
+        return (self.preconditions.keys() <= binding.checks.keys()
+                and borrowed == binding.borrow and set(self.lends) == binding.lend.keys()
                 and set(self.emits) == binding.observations.keys()
                 and set(self.handles) == binding.on_observation.keys())
 

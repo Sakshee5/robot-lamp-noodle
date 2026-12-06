@@ -35,7 +35,8 @@ class MediaDevices:
     def __iter__(self) -> Iterator[DeviceCapability]:
         if self.camera is not None:
             yield DeviceCapability("capture_frame", CAMERA_RGB, "Capture one RGB webcam frame as PNG.",
-                                   FRAME_PARAMETERS, self.capture_frame, self._camera.open, shared_read=True)
+                                   FRAME_PARAMETERS, self.capture_frame, self._camera.open, shared_read=True,
+                                   checks={"max_frame_age_ms": self._camera.check_frame_age})
         if self.microphone is not None:
             yield DeviceCapability("record_audio", AUDIO_INPUT, "Record mono microphone audio as WAV.",
                                    RECORD_PARAMETERS, self.record_audio, self._microphone.open)
@@ -57,8 +58,8 @@ class MediaDevices:
     def voice_audio(self):
         return DuplexAudio(self._microphone, self._speaker)
 
-    def capture_frame(self):
-        return self._camera.capture()
+    def capture_frame(self, *, frame=None):
+        return self._camera.capture(frame)
 
     def latest_camera_frame(self):
         return self._camera.latest_frame()

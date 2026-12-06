@@ -42,6 +42,7 @@ const labels = {
   failed: 'Run failed', canceled: 'Run canceled', lent: 'Resource lent', returned: 'Resource returned',
   face_alert: 'Face detected', idle_acquired: 'Idle movement started', idle_yielded: 'Idle movement paused',
   idle_resting: 'Resting between movements',
+  precondition: 'Precondition checked', phase_started: 'Phase started',
 };
 
 function eventRow(event) {
@@ -52,7 +53,18 @@ function eventRow(event) {
   const body = element('div');
   const title = event.kind === 'requested' && event.call_id ? 'Voice tool call' : labels[event.kind];
   body.append(element('strong', title));
-  if (event.kind === 'face_alert') {
+  if (event.kind === 'precondition') {
+    const outcome = event.passed ? 'Passed' : 'Failed';
+    if (event.condition === 'max_frame_age_ms') {
+      const age = event.frame_age_ms == null ? 'No frame' : `Frame age ${event.frame_age_ms.toFixed(2)} ms`;
+      body.append(element('p', `${outcome} · ${age} · limit ${event.limit} ms`));
+    } else {
+      body.append(element('p', outcome + ' · ' + event.condition));
+    }
+    if (event.reason) body.append(element('p', event.reason));
+  } else if (event.kind === 'phase_started') {
+    body.append(element('p', event.phase));
+  } else if (event.kind === 'face_alert') {
     body.append(element('p', 'camera.rgb · face_alert'));
   } else if (event.kind === 'requested' && event.call_id) {
     body.append(element('p', 'GPT-Live → ' + event.action));
