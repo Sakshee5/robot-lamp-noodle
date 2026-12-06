@@ -1,0 +1,106 @@
+"""Shared admission and ownership lifecycle for behavior runs."""
+
+from copy import deepcopy
+from uuid import uuid4
+
+from statemachine import State, StateChart
+
+from .resources import Access
+
+
+class Run(StateChart):
+    catch_errors_as_events = False
+    acquiring = State(initial=True)
+    running = State()
+    success = State(final=True)
+    canceled = State(final=True)
+    failed = State(final=True)
+
+    start = acquiring.to(running)
+    next_cycle = running.to.itself(internal=True)
+    complete = running.to(success)
+    cancel = running.to(canceled)
+    fail = acquiring.to(failed) | running.to(failed)
+
+    def __init__(self, action, arguments, binding, cycles, sdk_arguments, board):
+        self.run_id = uuid4().hex
+        self.action = action
+        self.arguments = deepcopy(arguments)
+        self.binding = binding
+        self.claims = binding.claims
+        self.sdk_arguments = deepcopy(sdk_arguments)
+        self.remaining = cycles
+        self.board = board
+        self.duration_s = 0.0
+        self.result = None
+        self.error = None
+        super().__init__()
+
+    def acquire(self, peers):
+        # Distinct bindings can read one camera. Each binding has one operation slot.
+        if peers:
+            conflicts = {resource: peers for resource, mode in self.claims.items() if mode == Access.READ}
+            if conflicts:
+                return conflicts
+        return self.board.acquire(self.run_id, self.claims, self.binding.lend, self.binding.borrow)
+
+    def admit(self, active_runs):
+        peers = [run.run_id for run in active_runs if run.binding is self.binding]
+        conflicts = self.acquire(peers)
+        if conflicts:
+            self.error = {"code": "RESOURCE_BUSY", "owners": conflicts}
+            self.fail()
+        else:
+            self.start()
+
+    def play(self, now):
+        self.next_start = now
+        cycles = self.remaining
+        self.next_cycle()
+        self.duration_s = self.cycle_duration
+        if cycles > 1 and self.duration_s is not None:
+            self.duration_s = round(self.duration_s * cycles, 9)
+
+    def on_next_cycle(self):
+        self.cycle_duration = self.binding.start(self.sdk_arguments, self.next_start)
+        if self.cycle_duration is not None:
+            self.next_start += self.cycle_duration
+        self.remaining -= 1
+
+    def refresh(self, profile, state):
+        # Anchor a late refresh to the preceding cycle's end on the device timeline.
+        while not self.binding.active(state):
+            if not self.remaining:
+                if self.binding.result is not None:
+                    self.result = self.binding.result()
+                self.complete()
+                break
+            if self.cycle_duration is None:
+                self.next_start = profile.clock()
+            self.next_cycle()
+            state = profile.state()
+        return state
+
+    def on_exit_running(self):
+        self.board.release(self.run_id)
+
+    def cancel_work(self):
+        self.binding.cancel()
+
+    def snapshot(self):
+        status = next(iter(self.configuration_values)).upper()
+        name = self.arguments.get("name", self.action)
+        if status == "FAILED":
+            if self.error["code"] == "RESOURCE_BUSY":
+                message = f"Could not start {name}. Busy resources: {', '.join(self.error['owners'])}."
+            else:
+                message = f"{name} failed: {self.error['message']}"
+        else:
+            message = {"ACQUIRING": f"Requesting resources for {name}.",
+                       "RUNNING": f"Started {name}.", "SUCCESS": f"Finished {name}.",
+                       "CANCELED": f"Canceled {name}."}[status]
+        return {"run_id": self.run_id, "action": self.action,
+                "arguments": deepcopy(self.arguments), "status": status, "message": message,
+                "claims": dict(self.claims), "duration_s": self.duration_s,
+                "error": deepcopy(self.error),
+                **({"result": deepcopy(self.result)} if self.result is not None else {})}

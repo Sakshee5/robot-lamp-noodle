@@ -1,0 +1,412 @@
+import asyncio
+import base64
+import json
+import os
+from dataclasses import replace
+from queue import Empty, Queue
+from threading import Event
+from time import monotonic, sleep
+from unittest import TestCase
+from unittest.mock import Mock, call, patch
+
+import numpy as np
+
+from hardware_sdk import MediaDevices
+from hardware_sdk.duplex import Resampler
+from hardware_sdk.face_detection import FaceDetector
+from robot_profiles.lamp import lamp_profile
+from robot_sdk import Lamp
+from runtime import Runtime
+from voice_harness.live import converse
+from voice_harness.tools import LampTools
+
+
+class Wire:
+    """Fake only the WebSocket boundary; run real transport, device callbacks, and controller."""
+
+    def __init__(self):
+        self.incoming = Queue()
+        self.sent = Queue()
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        pass
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        return await self.recv()
+
+    async def recv(self):
+        while True:
+            try:
+                return json.dumps(self.incoming.get_nowait())
+            except Empty:
+                await asyncio.sleep(.001)
+
+    async def send(self, data):
+        event = json.loads(data)
+        self.sent.put(event)
+        if event["type"] == "session.start":
+            self.incoming.put({"type": "session.started"})
+
+    def tool(self, call_id, name, arguments, terminal="response.completed"):
+        def nested(event):
+            self.incoming.put({"type": "response.event", "delegation_id": call_id, "event": event})
+        nested({"type": "response.output_item.done", "item": {
+            "type": "function_call", "call_id": call_id, "name": name, "arguments": json.dumps(arguments)}})
+        nested({"type": terminal})
+
+
+class VoiceTest(TestCase):
+    def setUp(self):
+        def patched(target, *args, **kwargs):
+            mock = patch(target, *args, **kwargs)
+            self.addCleanup(mock.stop)
+            return mock.start()
+
+        key = patch.dict(os.environ, OPENAI_API_KEY="local-test")
+        key.start()
+        self.addCleanup(key.stop)
+        self.wire = Wire()
+        self.connect = patched("voice_harness.live.connect", return_value=self.wire)
+        self.mic = patched("sounddevice.RawInputStream")
+        self.speaker = patched("sounddevice.OutputStream")
+        self.clip = patched("hardware_sdk.media.MediaDevices.play_clip")
+        self.clip.return_value = Mock(duration_s=1, playback_elapsed_s=0)
+        self.now = 0
+        self.runtime = Runtime(lamp_profile(Lamp(lambda: self.now), hardware=MediaDevices(camera=None)))
+        self.addCleanup(self.runtime.close)
+        self.received = []
+
+    def until(self, predicate):
+        deadline = monotonic() + 3
+        while monotonic() < deadline:
+            self.runtime.state()
+            result = predicate()
+            if result:
+                return result
+            sleep(.005)
+        self.fail("Timed out waiting for voice session")
+
+    def event(self, kind):
+        def take():
+            while not self.wire.sent.empty():
+                self.received.append(self.wire.sent.get_nowait())
+            for index, event in enumerate(self.received):
+                if event["type"] == kind:
+                    return self.received.pop(index)
+        return self.until(take)
+
+    def start_voice(self):
+        run = self.runtime.run_behavior("voice_session")
+        self.assertEqual(run["status"], "RUNNING", run)
+        start = self.event("session.start")["session"]
+        self.assertEqual(start["model"], "gpt-live-1")
+        self.assertEqual(start["audio"]["format"], {"type": "audio/pcm", "rate": 24000})
+        tools = start["delegation"]["responses"]["tools"]
+        self.assertEqual([tool["name"] for tool in tools], ["run_behavior"])
+        allowed = set(tools[0]["parameters"]["properties"]["name"]["enum"])
+        self.assertTrue({"move_joints", "set_light", "blink", "greet_person"} <= allowed)
+        self.assertTrue(allowed.isdisjoint({"voice_session", "detect_person", "speak", "stop", "idle_motion"}))
+        return run["run_id"]
+
+    def behavior(self, name):
+        return self.runtime.run_behavior(name)
+
+    def render(self):
+        out = np.zeros((441, 1), dtype=np.float32)
+        self.speaker.call_args.kwargs["callback"](out, 441, None, None)
+        return out
+
+    def send_audio(self):
+        pcm = np.full(480, 1000, dtype="<i2").tobytes()
+        self.wire.incoming.put({"type": "session.output_audio.delta", "delta": base64.b64encode(pcm).decode()})
+
+    def test_face_encounter_reaches_current_conversation_once_while_camera_is_shared(self):
+        self.runtime.close()
+        devices = MediaDevices()
+        frame = np.zeros((24, 32, 3), np.uint8)
+        camera = Mock()
+        def retrieve():
+            sleep(.005)
+            return True, frame
+        camera.retrieve.side_effect = retrieve
+        with patch("hardware_sdk.camera.cv2.VideoCapture", return_value=camera) as open_camera, \
+                patch("hardware_sdk.face_detection.FaceClassifier.classify", return_value=(True, True)), \
+                patch.object(FaceDetector, "sample_interval_s", .01):
+            open_camera.waitAny.return_value = (True, [0])
+            self.runtime = Runtime(lamp_profile(Lamp(lambda: self.now), hardware=devices))
+            self.addCleanup(self.runtime.close)
+            voice = self.start_voice()
+            detector = self.runtime.run_behavior("detect_person")
+            self.assertEqual(detector["status"], "RUNNING", detector)
+            self.assertEqual(self.runtime.run_behavior("detect_person")["error"]["owners"],
+                             {"camera.rgb": [detector["run_id"]]})
+            self.assertEqual(self.runtime.run_behavior("capture_frame")["status"], "SUCCESS")
+            dance = self.behavior("dance_gangnam")
+            alert = self.event("session.commentary.append")
+            self.assertIsNone(alert["delegation_id"])
+            observation = json.loads(alert["content"])
+            self.assertEqual(observation["event"], "face_alert")
+            self.assertFalse(observation["speaker_available"])
+            self.assertEqual(observation["motion"], "dance_gangnam")
+            alerts = [e for e in self.runtime.activity()["events"] if e["kind"] == "face_alert"]
+            self.assertEqual([e["run_id"] for e in alerts], [detector["run_id"]])
+            self.assertEqual(self.runtime.get(voice)["status"], "RUNNING")
+            self.runtime.cancel(dance["run_id"])
+            self.assertEqual(self.runtime.resources()["audio.output"], {voice: "write"})
+            self.connect.assert_called_once()
+            open_camera.assert_called_once()
+            self.assertEqual(self.runtime.cancel(detector["run_id"])["status"], "CANCELED")
+            self.assertEqual(self.runtime.resources()["camera.rgb"], {})
+            self.assertEqual(self.runtime.run_behavior("capture_frame")["status"], "SUCCESS")
+            self.assertEqual(self.runtime.get(voice)["status"], "RUNNING")
+            self.assertTrue(self.wire.sent.empty())
+
+    def test_voice_drops_face_alerts_from_before_this_session(self):
+        before = monotonic()
+        self.start_voice()
+        notice = self.runtime.profile.bindings["voice_session"].on_observation["face_alert"]
+        notice(before)
+        self.wire.tool("after-stale-face", "run_behavior", {"name": "nod"})
+        self.event("response.item.create")
+        self.assertFalse(any(e["type"] == "session.commentary.append" for e in self.received))
+        notice(monotonic())
+        alert = json.loads(self.event("session.commentary.append")["content"])
+        self.assertTrue(alert["speaker_available"])
+        self.assertEqual(alert["event"], "face_alert")
+
+    def test_face_greeting_gesture_is_chosen_by_tool_call_and_allows_voice_playback(self):
+        voice = self.start_voice()
+        name = "greet_person"
+        tool = self.runtime.actions["run_behavior"]
+        self.assertIn(name, tool["parameters"]["properties"]["name"]["enum"])
+        self.runtime.run_behavior("idle_motion")
+        self.now += 5
+        self.runtime.profile.bindings["voice_session"].on_observation["face_alert"](monotonic())
+        alert = json.loads(self.event("session.commentary.append")["content"])
+        self.assertEqual(alert["event"], "face_alert")
+        self.assertEqual(self.runtime.state()["motion"], "idle_shift")
+        self.wire.tool("wave-hello", "run_behavior", {"name": name})
+        receipt = json.loads(self.event("response.item.create")["item"]["output"])
+        self.assertEqual(receipt["status"], "RUNNING")
+        self.send_audio()
+        self.until(lambda: np.any(self.render()))
+        self.assertEqual(self.runtime.resources()["audio.output"], {voice: "write"})
+        self.assertEqual(self.runtime.state()["motion"], name)
+        self.now += 6
+        self.assertEqual(self.runtime.get(receipt["run_id"])["status"], "SUCCESS")
+        self.assertTrue(self.runtime.state()["is_neutral"])
+
+    def test_stop_as_live_handshake_completes(self):
+        async def check():
+            recv = self.wire.recv
+
+            async def stop_on_handshake():
+                message = await recv()
+                if json.loads(message)["type"] == "session.started":
+                    asyncio.get_running_loop().call_soon(task.cancel)
+                return message
+
+            audio = Mock(sample_rate=24000)
+            audio.take_input.return_value = b""
+            with patch.object(self.wire, "recv", stop_on_handshake):
+                task = asyncio.create_task(converse(audio, LampTools({}), "test", Event()))
+                try:
+                    done, _ = await asyncio.wait({task}, timeout=1)
+                    self.assertIn(task, done)
+                    self.assertTrue(task.cancelled())
+                finally:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+
+        asyncio.run(check())
+
+    def test_dance_tool_borrows_speaker_and_reports_actual_outcome(self):
+        owner = self.start_voice()
+        self.send_audio()
+        self.until(lambda: np.any(self.render()))
+        self.wire.tool("dance-call", "run_behavior", {"name": "dance_gangnam"})
+        item = self.event("response.item.create")["item"]
+        self.assertEqual(item["call_id"], "dance-call")
+        child = json.loads(item["output"])
+        self.assertEqual(child["status"], "RUNNING", child)
+        claims = self.runtime.resources()
+        self.assertEqual(claims["audio.output"], {child["run_id"]: "write"})
+        self.assertEqual(claims["audio.input"], {owner: "write"})
+        activity = self.runtime.activity()
+        speaker, = activity["resources"]["audio.output"]
+        self.assertEqual((speaker["name"], speaker["access"], speaker["run_id"]),
+                         ("dance_gangnam", "write", child["run_id"]))
+        events = [e for e in activity["events"] if e["run_id"] == child["run_id"]]
+        self.assertEqual([e["kind"] for e in events], ["requested", "lent", "admitted"])
+        self.assertEqual((events[1]["resource"], events[1]["lender_run_id"]), ("audio.output", owner))
+        self.send_audio()
+        self.mic.call_args.kwargs["callback"](b"\x10\x00" * 320, 320, None, None)
+        self.assertTrue(self.event("session.input_audio.append")["audio"])
+        self.assertFalse(np.any(self.render()))
+        self.now = 30
+        self.clip.return_value.active.return_value = False
+        update = json.loads(self.event("session.commentary.append")["content"])
+        self.assertEqual((update["call_id"], update["run_id"], update["status"]),
+                         ("dance-call", child["run_id"], "SUCCESS"))
+        self.assertIn("dance_gangnam", update["message"])
+        self.assertEqual(self.runtime.resources()["audio.output"], {owner: "write"})
+        update = self.runtime.activity(activity["sequence"])
+        self.assertEqual([e["kind"] for e in update["events"]], ["returned", "success"])
+        self.assertEqual(update["events"][0]["lender_run_id"], owner)
+        for event in events + update["events"]:
+            self.assertEqual((event["call_id"], event["parent_run_id"]), ("dance-call", owner))
+        self.assertEqual(update["resources"]["audio.output"][0]["run_id"], owner)
+        self.assertEqual(self.runtime.get(owner)["status"], "RUNNING")
+        self.assertFalse(np.any(self.render()))
+        self.send_audio()
+        self.until(lambda: np.any(self.render()))
+        self.connect.assert_called_once()
+
+    def test_voice_executes_parameterized_behavior_and_rejects_operator_only_names(self):
+        self.start_voice()
+        self.wire.tool("dim", "run_behavior", {"name": "set_light", "arguments": {"brightness": 0.25}})
+        receipt = json.loads(self.event("response.item.create")["item"]["output"])
+        self.assertEqual(receipt["status"], "SUCCESS")
+        self.assertEqual(self.runtime.state()["led"]["brightness"], 0.25)
+
+        self.wire.tool("camera", "run_behavior", {"name": "capture_frame"})
+        receipt = json.loads(self.event("response.item.create")["item"]["output"])
+        self.assertEqual(receipt["status"], "FAILED")
+        self.assertFalse(any(event.get("call_id") == "camera" for event in self.runtime.activity()["events"]))
+
+    def test_conflicts_do_not_interrupt_and_voice_cannot_cancel(self):
+        owner = self.start_voice()
+        nod = self.behavior("nod")
+        self.assertEqual(self.behavior("dance_gangnam")["error"]["owners"], {"lamp.motion": [nod["run_id"]]})
+        self.clip.assert_not_called()
+        self.assertEqual(self.runtime.run_behavior("speak", {"text": "hi"})["error"]["owners"], {"audio.output": [owner]})
+        self.assertEqual(self.runtime.run_behavior("record_audio", {"duration_s": 1})["error"]["owners"], {"audio.input": [owner]})
+        self.assertEqual(self.runtime.run_behavior("voice_session")["error"]["code"], "RESOURCE_BUSY")
+        self.wire.tool("stop-call", "stop", {})
+        self.assertEqual(json.loads(self.event("response.item.create")["item"]["output"])["status"], "FAILED")
+        self.wire.tool("busy", "run_behavior", {"name": "spin"})
+        failure = json.loads(self.event("response.item.create")["item"]["output"])
+        self.assertIn("lamp.motion", failure["message"])
+        self.assertEqual(failure["error"]["code"], "RESOURCE_BUSY")
+        rejected = [e for e in self.runtime.activity()["events"] if e.get("call_id") == "busy"]
+        self.assertEqual([e["kind"] for e in rejected], ["requested", "failed"])
+        self.assertEqual(rejected[-1]["blockers"], {"lamp.motion": [nod["run_id"]]})
+        self.send_audio()
+        self.until(lambda: np.any(self.render()))
+        self.assertEqual(self.runtime.get(nod["run_id"])["status"], "RUNNING")
+
+    def test_dance_failure_returns_speaker_and_voice_failure_leaves_dance_running(self):
+        owner = self.start_voice()
+        self.clip.side_effect = OSError("missing song")
+        with self.assertLogs("runtime.controller", level="ERROR"):
+            failure = self.behavior("dance_uptown_funk")
+        self.assertIn("missing song", failure["message"])
+        self.assertEqual(self.runtime.resources()["audio.output"], {owner: "write"})
+        self.clip.side_effect = None
+        child = self.behavior("dance_stayin_alive")
+        self.wire.incoming.put({"type": "error", "error": {"code": "connection_lost"}})
+        with self.assertLogs("runtime.controller", level="ERROR"):
+            self.until(lambda: self.runtime.get(owner)["status"] == "FAILED")
+        self.assertEqual(self.runtime.get(child["run_id"])["status"], "RUNNING")
+        self.runtime.cancel(child["run_id"])
+        kinds = [e["kind"] for e in self.runtime.activity()["events"] if e["run_id"] == child["run_id"]]
+        self.assertEqual(kinds, ["requested", "lent", "admitted", "canceled"])
+        self.assertFalse(any(self.runtime.resources().values()))
+
+    def test_failed_and_duplicate_delegations_do_not_replay_motion(self):
+        self.start_voice()
+        self.wire.tool("aborted", "run_behavior", {"name": "greet_person"}, terminal="response.failed")
+        for _ in range(2):
+            self.wire.tool("once", "run_behavior", {"name": "nod"})
+        self.wire.tool("last", "run_behavior", {"name": "invalid"})
+        first = self.event("response.item.create")["item"]
+        last = self.event("response.item.create")["item"]
+        self.assertEqual((first["call_id"], last["call_id"]), ("once", "last"))
+        self.assertEqual(json.loads(first["output"])["status"], "RUNNING")
+        self.assertEqual(json.loads(last["output"])["status"], "FAILED")
+
+    def test_missing_key_releases_devices_and_retry_works(self):
+        with patch.dict(os.environ, OPENAI_API_KEY=""), self.assertLogs("runtime.controller", level="ERROR"):
+            failure = self.runtime.run_behavior("voice_session")
+        self.assertIn("OPENAI_API_KEY", failure["message"])
+        self.assertFalse(any(self.runtime.resources().values()))
+        self.start_voice()
+
+    def test_start_during_dance_is_busy_and_does_not_open_connection(self):
+        child = self.behavior("dance_gangnam")
+        run = self.runtime.run_behavior("voice_session")
+        self.assertEqual(run["error"]["owners"], {"audio.output": [child["run_id"]]})
+        self.connect.assert_not_called()
+        self.assertEqual(self.runtime.resources()["audio.input"], {})
+
+    def test_operator_cancel_returns_loan_without_ending_conversation(self):
+        owner = self.start_voice()
+        dance = self.behavior("dance_gangnam")
+        self.assertEqual(self.runtime.cancel(dance["run_id"])["status"], "CANCELED")
+        self.assertEqual(self.runtime.resources()["audio.output"], {owner: "write"})
+        self.assertEqual(self.runtime.get(owner)["status"], "RUNNING")
+        self.send_audio()
+        self.until(lambda: np.any(self.render()))
+
+    def test_clean_provider_close_releases_audio_and_allows_new_session(self):
+        owner = self.start_voice()
+        self.wire.incoming.put({"type": "session.closed"})
+        self.until(lambda: self.runtime.get(owner)["status"] == "SUCCESS")
+        self.assertFalse(any(self.runtime.resources().values()))
+        self.assertNotEqual(self.start_voice(), owner)
+
+    def test_cli_triggers_once_unless_voice_is_disabled(self):
+        from runtime.__main__ import main
+
+        light = ("set_light", {"brightness": 0.4})
+        nod = ("nod", {})
+
+        def profile_with_startup(hardware):
+            profile = lamp_profile(hardware=hardware)
+            return replace(profile, startup_behaviors=(light, *profile.startup_behaviors, nod))
+
+        idle = ("idle_motion", {})
+        detect = ("detect_person", {})
+        for arguments, expected in [([], [light, idle, ("voice_session", {}), detect, nod]),
+                                    (["--no-voice"], [light, idle, detect, nod]),
+                                    (["--camera", "none"], [light, idle, ("voice_session", {}), nod]),
+                                    (["--microphone", "none"], [light, idle, detect, nod])]:
+            with self.subTest(arguments=arguments), patch("runtime.__main__.LampServer") as server, \
+                    patch("runtime.__main__.Runtime"), patch("builtins.print"), \
+                    patch.dict("runtime.__main__.PROFILES", test_robot=profile_with_startup), \
+                    patch("sys.argv", ["runtime", "--profile", "test_robot", *arguments]), \
+                    patch("runtime.__main__.logging"), patch("signal.signal"):
+                runtime = server.return_value.__enter__.return_value.runtime
+                main()
+                self.assertEqual(runtime.run_behavior.call_args_list, [call(*item) for item in expected])
+
+    def test_resampling_is_independent_of_packet_boundaries(self):
+        pcm = np.arange(1801, dtype="<i2")
+        for source, target in [(16000, 24000), (24000, 44100)]:
+            stream = Resampler(source, target)
+            chunks = [stream.convert(chunk) for chunk in np.array_split(pcm, 23)]
+            np.testing.assert_allclose(np.concatenate(chunks), Resampler(source, target).convert(pcm))
+
+
+class ToolDelegationTest(TestCase):
+    def test_full_delegation_table_accepts_calls_for_an_existing_delegation(self):
+        tools = LampTools({})
+
+        def add_call(delegation, call_id):
+            item = {"type": "function_call", "name": "run_behavior", "call_id": call_id, "arguments": "{}"}
+            tools.observe({"delegation_id": delegation, "event": {"type": "response.output_item.done", "item": item}})
+
+        for index in range(32):
+            add_call(str(index), f"call-{index}")
+        add_call("0", "second-call")
+        with self.assertRaisesRegex(RuntimeError, "Too many outstanding"):
+            add_call("new", "new-call")
+        tools.observe({"delegation_id": "0", "event": {"type": "response.completed"}})
+        self.assertEqual([call["call_id"] for call in tools.requests.get_nowait()], ["call-0", "second-call"])
+        add_call("new", "new-call")
