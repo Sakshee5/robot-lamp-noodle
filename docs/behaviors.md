@@ -1,0 +1,50 @@
+# Gesture repertoire
+
+| Name | What the lamp does | Seconds from rest | Outputs |
+|---|---|---:|---|
+| `nod` | Dip the shade 22° and return | 0.95 | Motion |
+| `acknowledge` | Play three SDK nods back to back, holding motion for the whole runtime behavior | 2.85 | Motion |
+| `spin` | Sweep the base to −100°, across to +100°, and back to its starting angle once | 6.98 | Motion |
+| `neutral` | Return all joints to the startup pose and hold it | 0.00 | Motion |
+| `pulse` | Fade to dark, full, and back three times | 5.70 | LED |
+| `blink` | Blink three times, then restore the starting brightness | 1.08 | LED |
+| `dance_gangnam` | Wind up on the vocal pickup, ride eight kicks with alternating side steps and bright landings, freeze, then release | 5.19 + playback latency | Motion + LED + configured speaker |
+| `dance_uptown_funk` | Wind left, turn in six locked horn hits, then rewind with pink, gold and ice-blue accents | 6.30 + playback latency | Motion + LED + configured speaker |
+| `dance_stayin_alive` | Coil into a broad disco turn under mint and violet pulses, lock high, then slash low and point again | 7.17 + playback latency | Motion + LED + configured speaker |
+| `excited` | Tuck, spring up twice with alternating glances, then lift the shade one last time | 3.05 | Motion |
+| `curious` | Glance sideways, hesitate, then turn the body to get a closer look | 3.60 | Motion |
+| `shy` | Fold away and dim, then peek back over the arm as the light returns | 3.60 | Motion + LED |
+| `greet_person` | Turn the lit face directly toward the person at the screen, hold it there for one blink, then return to neutral | 2.80 | Motion + LED |
+| `idle_shift` | Play one look-around, sway, fidget, or stretch and settle back | Varies | Motion |
+| `stand` / `droop` | Straighten up / settle into a slouch and hold the resulting pose | 1.27 / 1.40 | Motion |
+
+Call `lamp.execute("neutral", {})` in the SDK or send `{"name":"neutral"}` to `run_behavior` through the API. The return takes as long as the joint speed limits require and finishes immediately when already neutral. State reports `is_neutral: true` whenever motion is idle and all joints are at their startup angles, including while a light effect plays.
+
+The dances and emotional reactions return to the pose they started in. Motion-only gestures can run alongside a separate LED effect. With `{"cycles":1}` in the behavior arguments, `pulse` fades to dark, up to full, then back to the previous brightness in 1.90 s. `blink` snaps off for 0.18 s and on for 0.18 s, then restores the previous brightness.
+
+## Try the musical dances
+
+Start the [simulator](../README.md#run-the-simulator), then send any of the three dance names from a second terminal. Sound plays on the runtime host.
+
+```sh
+curl -sS http://127.0.0.1:8765/api/v1/actions/run_behavior \
+  -H 'Content-Type: application/json' -d '{"name":"dance_gangnam"}'
+```
+
+All three dances start their visual score from the speaker’s reported playback position. The run owns motion, LED and speaker until the tracks finish. Canceling it stops the speaker and freezes the lamp. With `--speaker none`, the same command previews the motion and LED.
+
+The demo clips live in `robot_profiles/media/` and are excluded from Git. A dance with a configured speaker needs its matching WAV on disk. To reproduce the cuts on another machine, start at the beginning of each linked source MP3.
+
+| Excerpt | Output WAV | Cut length (s) | Fade starts (s) | Fade length (s) |
+|---|---|---:|---:|---:|
+| [Gangnam Style](https://www.myinstants.com/en/instant/gangnam-style/) | `gangnam-hook.wav` | 5.18636 | 5.095 | 0.09136 |
+| [Uptown Funk](https://www.myinstants.com/en/instant/uptown-funk/) | `uptown-funk.wav` | 6.30 | 6.19 | 0.11 |
+| [Stayin’ Alive](https://www.myinstants.com/en/instant/staying-alive-77100/) | `stayin-alive.wav` | 7.17 | 7.05 | 0.12 |
+
+For example, to prepare the Uptown Funk excerpt from your local copy, run
+
+```sh
+mkdir -p robot_profiles/media
+ffmpeg -i uptown-source.mp3 -t 6.30 -af 'afade=t=out:st=6.19:d=0.11' \
+  -ar 44100 -ac 1 -c:a pcm_s16le robot_profiles/media/uptown-funk.wav
+```

@@ -31,7 +31,7 @@ flowchart LR
 1. The profile binds the lamp SDK and the configured peripherals. It builds the public action list, resource inventory, and list of device sessions. Passing `--camera none`, for example, omits `camera.rgb`, `capture_frame`, and `detect_person`.
 2. The runtime validates the catalog, creates its resource board, and opens the sessions. Capabilities that share a session open it once. If a configured camera or audio endpoint fails to open, the runtime logs the resource name and continues. It still advertises the configured capability; an attempt to use that unavailable device fails with `EXECUTION_FAILED`.
 3. The CLI submits each `(action, arguments)` pair in the profile’s `startup_behaviors` in order and prints its run ID. The lamp profile starts `idle_motion` on every configuration, `voice_session` when both audio endpoints are configured, and `detect_person` when a webcam is configured. `--no-voice` skips the voice entry. The WebSocket worker logs `GPT-Live connected` after the handshake. An audio or connection failure is recorded on the voice run.
-4. The HTTP server accepts commands and refreshes runs even while the viewer is closed. Ctrl+C or SIGTERM exits the server, cancels active runs, and closes the device sessions. An embedded application that creates its own runtime drives it from its update loop and calls `close()` on exit. [Runtime lifecycle](../runtime/controller.py) · [Embedding example](../README.md#control-the-lamp-from-python)
+4. The HTTP server accepts commands and refreshes runs even while the viewer is closed. Ctrl+C or SIGTERM exits the server, cancels active runs, and closes the device sessions. An embedded application that creates its own runtime drives it from its update loop and calls `close()` on exit. [Runtime lifecycle](../runtime/controller.py) · [Embedding example](runtime-guide.md#control-the-lamp-from-python)
 
 ## Capabilities, resources, and behaviors
 
@@ -89,7 +89,7 @@ All three cycles share the same run ID and claim. A concurrent pulse or blink ow
 
 ## How a musical dance runs
 
-With a speaker configured, the profile binds each of the three musical dances to a local WAV via the SDK's internal `play_clip` capability. Clients select a dance by name. The runtime admits motion, LED, and speaker claims together. The speaker callback reports when the first samples become audible, and the binding anchors the visual score to that time. The run releases all three claims when both playback and the visual tracks finish. A missing clip fails the run. Omitting the speaker gives the same dance a motion-and-LED binding. [Soundtrack binding and clip names](../robot_profiles/lamp.py) · [Clip preparation](../README.md#try-the-musical-dances)
+With a speaker configured, the profile binds each of the three musical dances to a local WAV via the SDK's internal `play_clip` capability. Clients select a dance by name. The runtime admits motion, LED, and speaker claims together. The speaker callback reports when the first samples become audible, and the binding anchors the visual score to that time. The run releases all three claims when both playback and the visual tracks finish. A missing clip fails the run. Omitting the speaker gives the same dance a motion-and-LED binding. [Soundtrack binding and clip names](../robot_profiles/lamp.py) · [Clip preparation](behaviors.md#try-the-musical-dances)
 
 ## How a face alert reaches the trace and voice
 
@@ -113,10 +113,28 @@ The WebSocket worker moves PCM and GPT-Live messages. Completed tool calls enter
 
 [Profile contract](../runtime/profile.py) · [Lamp profile](../robot_profiles/lamp.py) · [Second SDK binding example](../tests/test_runtime_profile.py)
 
-The host drives run progression. Reading a run or snapshot advances all active runs under the runtime lock. In an embedded application, call one of these methods from the host's update loop. The HTTP server already does this in its service loop. [Python embedding example](../README.md#control-the-lamp-from-python)
+The host drives run progression. Reading a run or snapshot advances all active runs under the runtime lock. In an embedded application, call one of these methods from the host's update loop. The HTTP server already does this in its service loop. [Python embedding example](runtime-guide.md#control-the-lamp-from-python)
 
 ## Extending the action catalog
 
 To add a lamp gesture or light effect, register a timed `Composition` in `GESTURES` or `LIGHT_EFFECTS`. At lamp construction, the SDK publishes each composition in its flat `capabilities` catalog. Direct SDK callers execute a capability by name. The lamp binding derives claims from the capability’s outputs. The profile binds the resulting SDK capabilities and adds repetition counts from the shared repertoire. For example, the SDK plays one `pulse` and the runtime's `run_behavior` plays three. [SDK catalog](../robot_sdk/capabilities/catalog.py) · [Compositions](../robot_sdk/capabilities/compositions.py) · [Behavior definitions](../runtime/behaviors.py)
 
 Use `fields(...)` to declare a closed argument object and `number(low, high)` for a bounded numeric field. Strings support an `enum` and a whole-string `pattern`. Boolean fields accept JSON `true` and `false`. Catalog construction checks nested parameter schemas and reports unsupported types or keywords with the field path. [Action schemas](../contracts/action_schema.py)
+
+## Repository layout
+
+Start with the [lamp profile](../robot_profiles/lamp.py) to see what runs on this robot. The [built-in resource names](../contracts/resource_names.py) identify its motion, LED, camera, microphone, and speaker. `lamp_profile().resources` gives the inventory for the configured lamp. Each [SDK binding](../runtime/bindings/) declares which resources its capability claims, and the [resource board](../runtime/resources.py) tracks their current owners.
+
+| Directory | Responsibility |
+|---|---|
+| [`docs/`](./) | Architecture diagrams and design notes |
+| [`robot_sdk/models/lamp/`](../robot_sdk/models/lamp/) | Supplied URDF, lampshade mesh, and reference image |
+| `contracts/` | Action argument schemas and resource names shared by the SDKs and runtime |
+| `robot_sdk/` | Primitive and composed lamp capabilities, URDF-derived limits, and motion and light timelines |
+| `hardware_sdk/` | Host webcam capture and face detection, microphone recording, and speaker output |
+| `runtime/` | Robot-independent behavior statecharts, admission, and run ownership |
+| [`voice_harness/`](../voice_harness/) | Conversation statechart, GPT-Live transport, and lamp tool dispatch |
+| `robot_profiles/` | Assemble each robot's configured SDK bindings, resource inventory, and supported actions |
+| `api/` | HTTP commands, state and activity streams, and local file serving |
+| `sim/` | 3D lamp viewer, resource ownership dashboard, and request trace |
+| `tests/` | SDK, runtime, and HTTP integration tests |
