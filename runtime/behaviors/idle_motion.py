@@ -5,6 +5,11 @@ from random import randint
 from runtime.run import Run
 
 
+MOVEMENT_RANGE_S = (1, 30)
+REST_RANGE_S = (1, 30)
+FREE_MOTION_DELAY_S = 5.0
+
+
 class IdleMotion(Run):
     def acquire(self, peers):
         # Another idle run may be waiting without a claim on the board.
@@ -21,9 +26,13 @@ class IdleMotion(Run):
             if now < self.moving_until:
                 return state
             self.board.rest_idle(self.run_id, self.resource)
-            self.resume_at = self.moving_until + randint(1, 30)
-        if now >= self.resume_at and self.board.claim_idle(self.run_id, self.resource, 5.0, self.binding.cancel):
-            duration = self.binding.start({"duration_s": randint(1, 30)}, now)
+            self.resume_at = self.moving_until + randint(*REST_RANGE_S)
+        # The rest and the board's free-motion delay can overlap. A foreground release
+        # restarts the delay; an idle release starts only the rest. Both must expire.
+        if now >= self.resume_at and self.board.claim_idle(
+            self.run_id, self.resource, FREE_MOTION_DELAY_S, self.binding.cancel
+        ):
+            duration = self.binding.start({"duration_s": randint(*MOVEMENT_RANGE_S)}, now)
             self.moving_until = now + duration
             return profile.state()
         return state
