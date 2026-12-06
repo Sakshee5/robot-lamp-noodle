@@ -88,33 +88,51 @@ class AimTest(TestCase):
         for joint in low:
             self.assertLess(abs(nearby[joint] - low[joint]), .2)
 
-    def test_hold_retarget_cancel_and_idle_resume(self):
+    def test_aim_releases_on_arrival_and_idle_can_resume(self):
         self.runtime.launch()
-        original = self.aim(x=.8, y=.2, aspect=1.5)
-        self.now = .1
-        midway = self.runtime.state()["joints_deg"]
-        corrected = self.aim(direction="left")
-        self.assertEqual(original["run_id"], corrected["run_id"])
-        self.assertEqual(self.runtime.state()["joints_deg"], midway)
-        with self.assertRaises(ValueError):
-            self.aim(x=-1, y=0, aspect=1.5)
-        self.now = 60
-        self.assertAlmostEqual(self.runtime.state()["aim_target"]["x"], .75)
-        self.assertEqual(self.runtime.run_behavior("greet_person")["error"]["code"], "RESOURCE_BUSY")
+        aim = self.aim(x=.8, y=.2, aspect=1.5)
+        self.now = aim["duration_s"] - .001
+        self.assertEqual(self.runtime.resources()["lamp.motion"], {aim["run_id"]: "write"})
         self.assertEqual(self.runtime.run_behavior("set_light", {"brightness": 0})["status"], "SUCCESS")
-        self.runtime.cancel(original["run_id"])
-        self.assertIsNone(self.runtime.state()["aim_target"])
+        self.now = aim["duration_s"]
+        self.assertEqual(self.runtime.get(aim["run_id"])["status"], "SUCCESS")
+        self.assertEqual(self.runtime.resources()["lamp.motion"], {})
+        pose = self.runtime.state()["joints_deg"]
+        repeat = self.aim(x=.8, y=.2, aspect=1.5)
+        self.assertEqual((repeat["status"], repeat["duration_s"]), ("SUCCESS", 0))
+        self.assertEqual(self.runtime.state()["joints_deg"], pose)
         self.now += 6
         self.assertEqual(self.runtime.state()["motion"], "idle_shift")
+        self.assertIsNone(self.runtime.state()["aim_target"])
 
-    def test_extended_reach_and_concurrent_relative_corrections(self):
-        run = self.aim(x=0, y=1, aspect=.25)
-        self.assertFalse(self.runtime.state()["aim_target"]["limited"])
+    def test_click_during_dance_fails_and_dance_continues(self):
+        dance = self.runtime.run_behavior("dance_gangnam")
+        self.assertEqual(dance["status"], "RUNNING")
+        self.now = dance["duration_s"] / 2
+        click = self.aim(x=.8, y=.2, aspect=1.5)
+        self.assertEqual(click["status"], "FAILED")
+        self.assertEqual(click["error"], {"code": "RESOURCE_BUSY", "owners": {"lamp.motion": [dance["run_id"]]}})
+        self.assertEqual(self.runtime.state()["motion"], "dance_gangnam")
+        self.assertIsNone(self.runtime.state()["aim_target"])
+        self.now = dance["duration_s"]
+        self.assertEqual(self.runtime.get(dance["run_id"])["status"], "SUCCESS")
+        self.assertEqual(self.runtime.resources()["lamp.motion"], {})
+        self.assertEqual(self.aim(x=.8, y=.2, aspect=1.5)["status"], "RUNNING")
+
+    def test_concurrent_nudges_admit_one_new_run_and_reject_the_others(self):
+        original = self.aim(x=0, y=1, aspect=.25)
+        self.now = original["duration_s"]
         with ThreadPoolExecutor() as pool:
-            updates = [pool.submit(self.aim, direction="right") for _ in range(4)]
-        self.assertTrue(all(update.result()["run_id"] == run["run_id"] for update in updates))
-        self.assertAlmostEqual(self.runtime.state()["aim_target"]["x"], .2)
-        self.runtime.execute("stop", {})
+            pending = [pool.submit(self.aim, direction="right") for _ in range(4)]
+            runs = [future.result() for future in pending]
+        winner, = [run for run in runs if run["status"] == "RUNNING"]
+        self.assertNotEqual(winner["run_id"], original["run_id"])
+        for run in runs:
+            if run != winner:
+                self.assertEqual(run["error"], {"code": "RESOURCE_BUSY", "owners": {"lamp.motion": [winner["run_id"]]}})
+        self.assertAlmostEqual(self.runtime.state()["aim_target"]["x"], .05)
+        self.runtime.cancel(winner["run_id"])
+        self.assertIsNone(self.runtime.state()["aim_target"])
         self.assertFalse(any(self.runtime.resources().values()))
 
 

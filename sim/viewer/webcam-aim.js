@@ -1,12 +1,3 @@
-async function command(action, args) {
-  const response = await fetch('/api/v1/actions/' + action, {
-    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(args),
-  });
-  const run = await response.json();
-  if (!response.ok) throw new Error(run.message || run.error || 'Request failed');
-  return run;
-}
-
 function place(marker, point) {
   marker.hidden = !point || point.x < 0 || point.x > 1 || point.y < 0 || point.y > 1;
   if (!marker.hidden) {
@@ -20,7 +11,6 @@ export function createAimPanel(render) {
   const frame = document.querySelector('#webcam-frame');
   const toggle = document.querySelector('#webcam-toggle');
   const status = document.querySelector('#aim-status');
-  const release = document.querySelector('#release-aim');
   const spot = document.querySelector('#beam-spot');
   const marker = document.querySelector('#aim-marker');
   const aimState = document.querySelector('#aim-state');
@@ -35,7 +25,8 @@ export function createAimPanel(render) {
     spot.style.setProperty('--beam-color', state.led.color);
     spot.style.opacity = state.led.brightness;
     const target = state.aim_target;
-    aimState.textContent = target?.limited ? 'Joint limit reached' : (target ? 'Selected target' : '');
+    aimState.textContent = state.motion === 'aim_light_at' ? 'Aiming…'
+      : target?.limited ? 'Joint limit reached' : 'At target';
     aimState.hidden = !target;
     // Keep the target pinned to its world point if the preview changes aspect.
     place(marker, target && {x: target.x, y: 0.5 + (target.y - 0.5) * aspect / target.aspect});
@@ -78,8 +69,13 @@ export function createAimPanel(render) {
 
   async function aim(args) {
     try {
-      await command('run_behavior', {name: 'aim_light_at', arguments: args});
-      status.textContent = 'Holding target · Click again to retarget';
+      const response = await fetch('/api/v1/actions/run_behavior', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({name: 'aim_light_at', arguments: args}),
+      });
+      const run = await response.json();
+      if (!response.ok) throw new Error(run.message || run.error || 'Aim request failed');
+      status.textContent = feed ? 'Webcam live' : 'Aim pad · Webcam off';
     } catch (error) {
       status.textContent = error.message;
     }
@@ -94,14 +90,6 @@ export function createAimPanel(render) {
     if (direction || event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       aim(direction ? {direction} : {x: 0.5, y: 0.5, aspect});
-    }
-  };
-  release.onclick = async () => {
-    try {
-      await command('cancel_run', {run_id: release.dataset.runId});
-      status.textContent = 'Aim released';
-    } catch (error) {
-      status.textContent = error.message;
     }
   };
   return {update};

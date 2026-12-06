@@ -13,7 +13,7 @@ from contracts.action_schema import validate
 from contracts.errors import exception_reason
 
 from .activity import RunActivity
-from .run import HeldTarget, Run
+from .run import Run
 from .profile import RobotProfile
 from .resources import HandoffRollbackError, ResourceBoard
 
@@ -272,12 +272,6 @@ class Runtime:
         name = arguments["name"] if action == "run_behavior" else action
         if action == "run_behavior":
             chart, binding, cycles, sdk_arguments = self.profile.resolve(name, arguments.get("arguments", {}))
-            if trigger == "explicit" and issubclass(chart, HeldTarget):
-                current = self._active_behavior(name)
-                if current is not None:
-                    current.retarget(arguments, sdk_arguments, self.profile.clock())
-                    self._activity.record(current.run_id, "retargeted", call_id=call_id)
-                    return current.snapshot()
         else:
             chart, binding, cycles, sdk_arguments = Run, self.profile.bindings[action], 1, arguments
         run = chart(action, arguments, binding, cycles, sdk_arguments, self._board)

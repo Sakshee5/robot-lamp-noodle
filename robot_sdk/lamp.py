@@ -78,7 +78,8 @@ class Lamp:
     def _aim_light_at(self, arguments, now):
         target = resolve_target(arguments, self.aim_target)
         pose, limited = aiming_pose(target, self.joints)
-        end = self._move_joints({"joints": pose}, now)
+        duration = 0 if pose == self.motion.sample(now) else DEFAULT_JOINT_DURATION_S
+        end = self._move_joints({"joints": pose, "duration_s": duration}, now)
         self.motion_name = "aim_light_at"
         self.aim_target = {**target, "limited": limited}
         return end

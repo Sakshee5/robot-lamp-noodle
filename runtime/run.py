@@ -146,19 +146,3 @@ class Run(StateChart):
                 "claims": dict(self.claims), "duration_s": self.duration_s,
                 "error": deepcopy(self.error),
                 **({"result": deepcopy(self.result)} if self.result is not None else {})}
-
-
-class HeldTarget(Run):
-    """Keep the write claim until cancellation, accepting new targets on the same run."""
-
-    def play(self, now):
-        self.binding.start(self.sdk_arguments, now)
-        self.duration_s = None
-
-    def refresh(self, profile, state):
-        return state
-
-    def retarget(self, arguments, sdk_arguments, now):
-        self.binding.start(sdk_arguments, now)
-        self.arguments = deepcopy(arguments)
-        self.sdk_arguments = deepcopy(sdk_arguments)

@@ -208,8 +208,12 @@ class VoiceTest(TestCase):
                                                "arguments": {"x": .8, "y": .3, "aspect": 4/3}})
         aim = json.loads(self.event("response.item.create")["item"]["output"])
         self.assertEqual(aim["status"], "RUNNING")
+        self.now += self.runtime.get(aim["run_id"])["duration_s"]
+        self.assertEqual(self.runtime.get(aim["run_id"])["status"], "SUCCESS")
         self.wire.tool("correct", "run_behavior", {"name": "aim_light_at", "arguments": {"direction": "left"}})
-        self.assertEqual(json.loads(self.event("response.item.create")["item"]["output"])["run_id"], aim["run_id"])
+        correction = json.loads(self.event("response.item.create")["item"]["output"])
+        self.assertEqual(correction["status"], "RUNNING")
+        self.assertNotEqual(correction["run_id"], aim["run_id"])
         self.assertAlmostEqual(self.runtime.state()["aim_target"]["x"], .75)
 
     def test_camera_voice_defaults_to_local_face_coordinates(self):

@@ -4,7 +4,6 @@ from contracts.preconditions import CAPTURE_MAX_FRAME_AGE_MS
 from contracts.resource_names import AUDIO_INPUT, AUDIO_OUTPUT, BODY_LIGHT, BODY_MOTION, CAMERA_RGB
 from .definition import Behavior
 from .idle_motion import IdleMotion
-from ..run import HeldTarget
 from ..resources import Access
 
 
@@ -14,7 +13,7 @@ MOTION_AND_LIGHT = {**MOTION, **LIGHT}
 CAMERA = {CAMERA_RGB: Access.READ}
 
 BUILTIN_BEHAVIORS = {
-    "aim_light_at": Behavior("aim_light_at", requires=MOTION, statechart=HeldTarget, continuous=True),
+    "aim_light_at": Behavior("aim_light_at", requires=MOTION),
     "acknowledge": Behavior("nod", cycles=3, requires=MOTION),
     "blink": Behavior("blink", cycles=3, adjustable_cycles=True, requires=LIGHT),
     "capture_frame": Behavior("capture_frame", requires=CAMERA,

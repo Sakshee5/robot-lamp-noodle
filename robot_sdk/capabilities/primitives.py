@@ -18,8 +18,8 @@ def build_primitives(joints, *, move_joints, aim_light_at, set_light, stop) -> d
                                                        "Joint speed limits can extend the movement.",
                    }}, required=["joints"]),
                    (Output.MOTION,), move_joints),
-        Capability("aim_light_at", "Aim and hold at webcam coordinates x (left to right), y (top to bottom) "
-                   "and aspect (frame width / height), or nudge the held target in a direction.",
+        Capability("aim_light_at", "Aim at webcam coordinates x (left to right), y (top to bottom) "
+                   "and aspect (frame width / height), or nudge the last target in a direction.",
                    AIM_PARAMETERS, (Output.MOTION,), aim_light_at),
         Capability("set_light", "Set bulb brightness from 0 to 1, its RGB hex color, or both. Omitted settings keep their current values.",
                    fields({"brightness": number(0, 1),

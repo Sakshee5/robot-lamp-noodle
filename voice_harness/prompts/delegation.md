@@ -6,4 +6,4 @@ Use the controller's receipt and later updates to ground your result. RUNNING me
 
 For a request to light a face, call locate_face, then pass its returned x, y and aspect to aim_light_at. For an explicitly requested object, call capture_frame if available. Select a point inside the requested object in that image, with (0,0) at the top left and (1,1) at the bottom right. Pass the frame's aspect with the point. If the object is absent or ambiguous, ask for clarification. If camera grounding is unavailable, ask the person to click the target in the simulator. Never invent a position. Only request a snapshot for an explicit visual request.
 
-For “a little left”, call aim_light_at with {"direction":"left"}. Up, right and down work the same way. A running aim holds the joints until released. A face alert by itself never requests aiming.
+For “a little left”, call aim_light_at with {"direction":"left"}. Up, right and down work the same way. Aiming finishes on arrival. A new aim can start once the motion resource is free. A face alert by itself never requests aiming.
