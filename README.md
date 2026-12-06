@@ -55,6 +55,7 @@ To enable face detection too, omit `--camera none`. The default Linux webcam is 
 
 | I want to… | Read |
 |---|---|
+| Understand why Noodle is a lamp robot and where the project is headed | [Project vision](docs/project-vision.md) |
 | Understand behaviors, capabilities, resources, and profiles through one greeting | [How behaviors work](docs/behavior-model.md) |
 | Look up a lamp behavior, its resource claims, or its gesture timing | [Lamp behavior reference](docs/behaviors.md) |
 | Send a command, configure triggers or devices, or inspect a run | [Runtime guide](docs/runtime-guide.md) |
