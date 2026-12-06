@@ -19,12 +19,12 @@ from voice_harness.session import voice_binding
 from .idle_motion import IdleMotion
 
 
-MEDIA_DIR = Path(__file__).with_name("media")
+AUDIO_DIR = Path(__file__).resolve().parents[1] / "assets" / "audio"
 _DEFAULT_HARDWARE = object()
 DANCE_CLIPS = {
-    "dance_gangnam": MEDIA_DIR / "gangnam-hook.wav",
-    "dance_uptown_funk": MEDIA_DIR / "uptown-funk.wav",
-    "dance_stayin_alive": MEDIA_DIR / "stayin-alive.wav",
+    "dance_gangnam": AUDIO_DIR / "gangnam-hook.wav",
+    "dance_uptown_funk": AUDIO_DIR / "uptown-funk.wav",
+    "dance_stayin_alive": AUDIO_DIR / "stayin-alive.wav",
 }
 
 

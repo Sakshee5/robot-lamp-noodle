@@ -33,7 +33,7 @@ curl -sS http://127.0.0.1:8765/api/v1/actions/run_behavior \
 
 All three dances start their visual score from the speaker’s reported playback position. The run owns motion, LED and speaker until the tracks finish. Canceling it stops the speaker and freezes the lamp. With `--speaker none`, the same command previews the motion and LED.
 
-The demo clips live in `robot_profiles/media/` and are excluded from Git. A dance with a configured speaker needs its matching WAV on disk. To reproduce the cuts on another machine, start at the beginning of each linked source MP3.
+The demo clips live in `assets/audio/` and are excluded from Git. A dance with a configured speaker needs its matching WAV on disk. To reproduce the cuts on another machine, start at the beginning of each linked source MP3.
 
 | Excerpt | Output WAV | Cut length (s) | Fade starts (s) | Fade length (s) |
 |---|---|---:|---:|---:|
@@ -44,7 +44,7 @@ The demo clips live in `robot_profiles/media/` and are excluded from Git. A danc
 For example, to prepare the Uptown Funk excerpt from your local copy, run
 
 ```sh
-mkdir -p robot_profiles/media
+mkdir -p assets/audio
 ffmpeg -i uptown-source.mp3 -t 6.30 -af 'afade=t=out:st=6.19:d=0.11' \
-  -ar 44100 -ac 1 -c:a pcm_s16le robot_profiles/media/uptown-funk.wav
+  -ar 44100 -ac 1 -c:a pcm_s16le assets/audio/uptown-funk.wav
 ```

@@ -135,7 +135,8 @@ class ApiTest(unittest.TestCase):
                     self.assertEqual(json.load(response)["error"]["owners"], {"audio.output": [run["run_id"]]})
                 self.action("cancel_run", run_id=run["run_id"])
                 operation.cancel.assert_called_once()
-                self.assertEqual(Path(self.play_clip.call_args.kwargs["path"]).name, filename)
+                clip = Path(__file__).resolve().parents[1] / "assets" / "audio" / filename
+                self.play_clip.assert_called_once_with(path=str(clip))
 
     def test_frame_capture_is_discoverable_and_returns_media_on_its_run(self):
         with self.request("/api/v1/actions") as response:
