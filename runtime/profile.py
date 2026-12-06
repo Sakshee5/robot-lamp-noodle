@@ -70,13 +70,16 @@ class RobotProfile:
             if behavior.capability not in self.bindings:
                 raise ValueError(f"{name} requires missing capability {behavior.capability}")
             binding = self.bindings[behavior.capability]
+            if not behavior.supported_by(binding, set(self.resources)):
+                raise ValueError(f"{name}: binding does not satisfy behavior requirements")
             if behavior.arguments is not None:
                 validate(behavior.arguments, binding.parameters, f"run_behavior.{name}")
             entries[name] = {
                 "capability": behavior.capability, "description": binding.description,
                 "parameters": deepcopy(behavior.parameters(binding)), "cycles": behavior.cycles,
                 "claims": dict(binding.claims), "lend": sorted(binding.lend), "borrow": sorted(binding.borrow),
-                "statechart": behavior.statechart.__name__,
+                "statechart": behavior.statechart.__name__, "continuous": behavior.continuous,
+                "requires": dict(behavior.requires), "optional_borrow": list(behavior.optional_borrow),
                 "emits": sorted(binding.observations), "handles": sorted(binding.on_observation),
                 "on_startup": name in startup,
             }

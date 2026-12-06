@@ -67,12 +67,12 @@ class Conversation(StateChart):
             self.finish()
 
 
-def voice_binding(devices, parameters):
+def voice_binding(voice_audio, parameters):
     session = None
 
     def start(arguments, start_at):
         nonlocal session
-        session = Conversation(devices.voice_audio(), parameters)
+        session = Conversation(voice_audio(), parameters)
         session.send("start")
 
     def close():

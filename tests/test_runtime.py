@@ -3,12 +3,14 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock, patch
 
+from adapters.lamp import LAMP_RESOURCE_BY_OUTPUT
+from robot_profiles.lamp import lamp_profile
 from robot_sdk import Lamp
 from robot_sdk.capabilities.compositions import GESTURES, nod, pulse
 from robot_sdk.capabilities.definitions import Composition, Output
 from runtime import Runtime
-from robot_profiles.lamp import lamp_profile
-from runtime.bindings.lamp import LAMP_RESOURCE_BY_OUTPUT
+from runtime.behaviors import Behavior
+from runtime.behaviors.catalog import MOTION_AND_LIGHT
 from runtime.resources import Access, ResourceBoard
 
 
@@ -167,11 +169,12 @@ class RuntimeTest(unittest.TestCase):
         self.now = 7
         self.assertEqual(self.runtime.state(), frozen)
 
-    def test_new_composition_is_discoverable_and_admitted_from_its_outputs(self):
+    def test_new_composition_is_exposed_when_selected_by_the_profile(self):
         wave = Composition("wave", {Output.MOTION: nod, Output.LIGHT: pulse})
         with patch.dict(GESTURES, wave=wave):
             lamp = Lamp(lambda: self.now)
-        runtime = Runtime(lamp_profile(lamp, hardware=None))
+        self.assertNotIn("wave", lamp_profile(lamp, hardware=None).behaviors)
+        runtime = Runtime(lamp_profile(lamp, hardware=None, repertoire={"wave": Behavior("wave", requires=MOTION_AND_LIGHT)}))
         self.assertIn("wave", lamp.capabilities)
         claims = runtime.actions["run_behavior"]["behaviors"]["wave"]["claims"]
         self.assertEqual(claims, {"lamp.motion": "write", "lamp.led": "write"})
