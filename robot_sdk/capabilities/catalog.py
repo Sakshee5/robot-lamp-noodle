@@ -3,14 +3,18 @@
 from functools import partial
 
 from contracts.action_schema import check_schema, fields
+from ..aiming import POINT
 from .compositions import GESTURES, LIGHT_EFFECTS
-from .definitions import Capability
+from .definitions import Capability, Output
 
 
-def build_catalog(primitives, idle_shift, play):
+def build_catalog(primitives, idle_shift, play, greet_person):
     capabilities = dict(primitives)
-    for name, capability in primitives.items():
-        check_schema(capability.parameters, name)
+    capabilities["greet_person"] = Capability(
+        "greet_person", "Turn toward the detected face or supplied webcam target, blink, then return to rest.",
+        fields({"target": POINT}), (Output.MOTION, Output.LIGHT), greet_person)
+    for capability in capabilities.values():
+        check_schema(capability.parameters, capability.name)
     for composition in (*GESTURES.values(), idle_shift, *LIGHT_EFFECTS.values()):
         name = composition.name
         if name in capabilities:

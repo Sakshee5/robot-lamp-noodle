@@ -3,11 +3,12 @@
 from dataclasses import asdict
 from pathlib import Path
 
-from adapters.lamp import body_resource_map, lamp_bindings
-from adapters.media import HardwareAdapter, bind_device_capability, webcam_bindings
+from adapters.lamp import body_resource_map, lamp_bindings, with_face_target
+from adapters.media import HardwareAdapter, bind_device_capability, detection_binding, webcam_bindings
 from api.viewer_model import ViewerModel
 from hardware_sdk import MediaDevices
 from hardware_sdk.capability import device_sessions
+from perception.face_detection import FaceDetector
 from robot_sdk import Lamp
 from robot_sdk.aiming import WEBCAM
 from robot_sdk.lamp_model import LAMP_URDF, VIEW_POSITION, VIEW_TARGET, load_joints
@@ -65,7 +66,13 @@ def lamp_profile(lamp=None, *, hardware=_DEFAULT_HARDWARE, repertoire=BUILTIN_BE
     policies = {**LAMP_STARTS, **(starts or {})}
     requested = {behavior.capability for behavior in repertoire.values()}
     if adapter.latest_frame is not None:
-        for name, binding in webcam_bindings(adapter.latest_frame, bindings.get("capture_frame")).items():
+        sensors = webcam_bindings(adapter.latest_frame, bindings.get("capture_frame"))
+        if "detect_person" in requested:
+            detector = FaceDetector(adapter.latest_frame)
+            sensors["detect_person"] = detection_binding(detector)
+            if "greet_person" in requested and "greet_person" in bindings:
+                bindings["greet_person"] = with_face_target(bindings["greet_person"], detector.latest_target)
+        for name, binding in sensors.items():
             if name not in requested:
                 continue
             if name in bindings:

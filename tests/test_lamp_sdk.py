@@ -337,13 +337,13 @@ class LampTest(unittest.TestCase):
         self.assertEqual(self.lamp.state()["motion"], "dance_gangnam")
 
     def test_invalid_second_track_aborts_entire_behavior(self):
-        invalid = Composition("greet_person", {**GESTURES["greet_person"].tracks,
+        invalid = Composition("shy", {**GESTURES["shy"].tracks,
                                      Output.LIGHT: lambda light: [(0.3, {"brightness": 2})]})
-        with patch.dict(GESTURES, greet_person=invalid):
+        with patch.dict(GESTURES, shy=invalid):
             self.lamp = Lamp(lambda: self.now)
         before = self.lamp.state()
         with self.assertRaises(ValueError):
-            self.lamp.execute("greet_person", {})
+            self.lamp.execute("shy", {})
         self.now = 0.25
         self.assertEqual(before, self.lamp.state())
 

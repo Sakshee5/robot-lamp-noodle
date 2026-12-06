@@ -25,6 +25,8 @@ Call `aim_light_at` with `{"x":0.75,"y":0.35,"aspect":1.333333}` to aim at a nor
 
 `locate_face` returns an aim point for a single frontal face in a fresh frame. Missing or ambiguous faces leave the current aim alone. Opening the webcam preview shares one `preview_camera` read claim across viewers and releases it when the last viewer disconnects.
 
+When `detect_person` has seen exactly one frontal face in its latest sample (up to one second old), `greet_person` aims at the center of that face in the webcam view. It takes the position once at the start of the greeting, blinks after the turn, then returns to neutral. The detector supplies the position even with the webcam panel closed. With no fresh, unambiguous position, the lamp uses its screen-facing greeting.
+
 ## Gesture repertoire
 
 | Name | What the lamp does | Seconds from rest | Outputs |
@@ -41,7 +43,7 @@ Call `aim_light_at` with `{"x":0.75,"y":0.35,"aspect":1.333333}` to aim at a nor
 | `excited` | Tuck, spring up twice with alternating glances, then lift the shade one last time | 3.05 | Motion |
 | `curious` | Glance sideways, hesitate, then turn the body to get a closer look | 3.60 | Motion |
 | `shy` | Fold away and dim, then peek back over the arm as the light returns | 3.60 | Motion + LED |
-| `greet_person` | Turn the lit face directly toward the person at the screen, hold it there for one blink, then return to neutral | 2.80 | Motion + LED |
+| `greet_person` | Turn toward the face, hold for one blink, then return to neutral | 2.80 or longer with joint speed limits | Motion + LED |
 | `idle_shift` | Play one look-around, sway, fidget, or stretch and settle back | Varies | Motion |
 | `stand` / `droop` | Straighten up / settle into a slouch and hold the resulting pose | 1.27 / 1.40 | Motion |
 

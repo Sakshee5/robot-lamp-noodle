@@ -1,6 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from math import radians, tan
-from time import monotonic
+from time import monotonic, sleep
 from unittest import TestCase
 from unittest.mock import patch
 from xml.etree import ElementTree
@@ -10,7 +10,7 @@ import numpy as np
 
 from api.camera_preview import CameraPreview
 from hardware_sdk import MediaDevices
-from perception.face_detection import FaceClassifier
+from perception.face_detection import FaceClassifier, FaceDetector
 from robot_profiles.lamp import lamp_profile
 from robot_sdk import Lamp
 from robot_sdk.aiming import WEBCAM
@@ -156,6 +156,39 @@ class WebcamTargetTest(TestCase):
                 self.assertEqual(locate(boxes)["status"], "FAILED")
         self.devices._camera.latest = (monotonic() - 1, self.frame)
         self.assertEqual(self.runtime.run_behavior("locate_face")["error"]["code"], "PRECONDITION_FAILED")
+
+    def test_face_alert_turns_to_off_center_face_then_blinks_and_releases(self):
+        self.runtime.close()
+        now = 0
+        lamp = Lamp(lambda: now)
+        # Keep the detector and encounter logic real; supply a known face box and RGB frames.
+        def read():
+            return monotonic(), self.frame
+
+        with patch.object(self.devices._camera, "open"), patch.object(self.devices, "latest_camera_frame", read), \
+                patch.object(FaceClassifier, "_boxes", return_value=[(40, 4, 16, 16)]), \
+                patch.object(FaceDetector, "sample_interval_s", .01):
+            self.runtime = Runtime(lamp_profile(lamp, hardware=self.devices))
+            self.addCleanup(self.runtime.close)
+            self.runtime.run_behavior("detect_person")
+            deadline = monotonic() + 3
+            while self.runtime.state()["motion"] != "greet_person" and monotonic() < deadline:
+                sleep(.01)
+            self.assertEqual(self.runtime.state()["motion"], "greet_person")
+            greeting_id, = self.runtime.resources()["lamp.motion"]
+            run = self.runtime.get(greeting_id)
+            self.assertEqual(run["claims"], {"lamp.motion": "write", "lamp.led": "write"})
+            now = lamp.motion.segments[0].end + .5
+            facing = self.runtime.state()
+            reference = Lamp(lambda: now)
+            reference.execute("aim_light_at", {"x": .75, "y": .25, "aspect": 4/3})
+            self.assertEqual(facing["joints_deg"], reference.motion.final)
+            self.assertEqual(facing["led"]["brightness"], 0)
+            now = run["duration_s"]
+            self.assertEqual(self.runtime.get(greeting_id)["status"], "SUCCESS")
+            self.assertTrue(self.runtime.state()["is_neutral"])
+            self.assertEqual(self.runtime.resources()["lamp.motion"], {})
+            self.runtime.close()
 
     def test_preview_shares_one_read_claim_and_releases_after_last_viewer(self):
         def read():

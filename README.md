@@ -8,7 +8,7 @@ Noodle is an expressive robot desk lamp you can run in a browser simulator. Ask 
 
 - **Move and light up.** Noodle looks around when idle. Trigger a gesture, set the bulb color, or play a dance with synchronized motion and light.
 - **Talk and gesture.** With OpenAI voice enabled, ask “What’s your name?” or “Can you nod?” and watch the lamp respond.
-- **Notice a visitor.** With a webcam connected, Noodle detects when a face appears. Face detection runs locally. Noodle turns toward the visitor and blinks when its joints and light are free. With voice active, it can also say hello.
+- **Notice a visitor.** With a webcam connected, Noodle detects when a face appears. Face detection runs locally. With one frontal face in view, Noodle turns toward its position in the webcam image, blinks, and returns to rest when its joints and light are available. With voice active, it can also say hello.
 - **Show what it’s doing.** The browser’s **Request trace** shows which behaviors ran. **Resources** shows which behavior controls the joints, light, or speaker.
 
 Noodle can watch for a visitor, carry on a conversation, and nod at the same time. Each behavior has its own run, so ending the conversation can leave the camera watching. The robot profile decides which behaviors an encounter can start. [Why behaviors run independently](docs/behavior-model.md#why-behaviors-run-independently)

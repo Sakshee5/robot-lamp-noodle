@@ -40,5 +40,17 @@ def lamp_bindings(lamp):
     return bindings
 
 
+def with_face_target(greet, latest_target):
+    """Resolve an observed target after admission, using the detector's existing camera read."""
+    def start(arguments, start_at):
+        if "target" not in arguments:
+            target = latest_target()
+            if target is not None:
+                arguments = {**arguments, "target": target}
+        return greet.start(arguments, start_at)
+
+    return replace(greet, start=start)
+
+
 def body_resource_map():
     return {BODY_MOTION: LAMP_RESOURCE_BY_OUTPUT[Output.MOTION], BODY_LIGHT: LAMP_RESOURCE_BY_OUTPUT[Output.LIGHT]}

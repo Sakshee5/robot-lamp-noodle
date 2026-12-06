@@ -4,10 +4,11 @@ import time
 from contracts.action_schema import number, validate
 from .aiming import aiming_pose, resolve_target
 from .capabilities.catalog import build_catalog
+from .capabilities.compositions import greeting
 from .capabilities.definitions import Composition, Output
 from .capabilities.idle import idle_gesture, idle_window
 from .capabilities.primitives import DEFAULT_JOINT_DURATION_S, build_primitives
-from .lamp_model import NEUTRAL_POSE_DEG, load_joints
+from .lamp_model import NEUTRAL_POSE_DEG, face_viewer_pose, load_joints
 from .timeline import Timeline
 
 
@@ -23,7 +24,7 @@ class Lamp:
             self.joints, move_joints=self._move_joints, set_light=self._set_light,
             aim_light_at=self._aim_light_at, stop=self._stop)
         self._idle_shift = idle_gesture()
-        self.capabilities = build_catalog(primitives, self._idle_shift, self._play)
+        self.capabilities = build_catalog(primitives, self._idle_shift, self._play, self._greet_person)
         now = clock()
         self.motion = Timeline(NEUTRAL_POSE_DEG, now)
         self.light = Timeline({"brightness": 0.7, "color": "#ffdc9e"}, now)
@@ -83,6 +84,13 @@ class Lamp:
         self.motion_name = "aim_light_at"
         self.aim_target = {**target, "limited": limited}
         return end
+
+    def _greet_person(self, arguments, now):
+        if "target" in arguments:
+            pose, _ = aiming_pose(arguments["target"], self.joints)
+        else:
+            pose = face_viewer_pose()
+        return self._play(greeting(pose), arguments, now)
 
     def _set_light(self, arguments, now):
         self.light = Timeline({**self.light.sample(now), **arguments}, now)

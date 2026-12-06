@@ -3,6 +3,7 @@
 from collections import deque
 from pathlib import Path
 from threading import Event, Thread
+from time import monotonic
 
 import cv2
 
@@ -68,23 +69,19 @@ class FaceClassifier:
         return cascade.detectMultiScale(image, scaleFactor=1.1, minNeighbors=5, minSize=(24, 24))
 
     def face_target(self, frame):
-        gray = self._gray(frame)
-        boxes = self._boxes(self.frontal, gray)
-        if len(boxes) != 1:
+        targets, _ = self.classify(frame, check_profile=False)
+        if len(targets) != 1:
             raise ValueError("Show one frontal face or click the intended target in the preview")
-        x, y, w, h = boxes[0]
-        return {"x": (x + w / 2) / gray.shape[1], "y": (y + h / 2) / gray.shape[0],
-                "aspect": frame.shape[1] / frame.shape[0]}
+        return targets[0]
 
     def classify(self, frame, check_profile):
         gray = self._gray(frame)
-
-        def found(cascade, image):
-            return len(self._boxes(cascade, image)) > 0
-
-        frontal = found(self.frontal, gray)
-        present = frontal or (check_profile and (found(self.profile, gray) or found(self.profile, cv2.flip(gray, 1))))
-        return frontal, present
+        aspect = frame.shape[1] / frame.shape[0]
+        targets = [{"x": float(x + w / 2) / gray.shape[1], "y": float(y + h / 2) / gray.shape[0],
+                    "aspect": aspect} for x, y, w, h in self._boxes(self.frontal, gray)]
+        present = bool(targets) or (check_profile and (len(self._boxes(self.profile, gray)) > 0
+                                    or len(self._boxes(self.profile, cv2.flip(gray, 1))) > 0))
+        return targets, present
 
 
 class FaceDetector:
@@ -94,6 +91,7 @@ class FaceDetector:
         self.read_frame = read_frame
         # Keep recent encounters if the host pauses between refreshes.
         self.pending_alerts = deque(maxlen=256)
+        self.face_sample = None
         self.stop = Event()
         self.thread = None
         self.error = None
@@ -112,13 +110,21 @@ class FaceDetector:
         try:
             while not self.stop.is_set():
                 timestamp, frame = self.read_frame()
-                if timestamp != encounter.last_sample:
-                    frontal, present = classifier.classify(frame, encounter.latched)
-                    if encounter.observe(timestamp, frontal, present):
+                if encounter.last_sample is None or timestamp > encounter.last_sample:
+                    targets, present = classifier.classify(frame, encounter.latched)
+                    self.face_sample = (timestamp, targets[0]) if len(targets) == 1 else None
+                    if encounter.observe(timestamp, bool(targets), present):
                         self.pending_alerts.append(timestamp)
                 self.stop.wait(self.sample_interval_s)
         except Exception as exc:
+            self.face_sample = None
             self.error = exc
+
+    def latest_target(self):
+        sample = self.face_sample
+        if sample is not None and monotonic() - sample[0] <= Encounter.max_sample_gap_s:
+            return sample[1].copy()
+        return None
 
     def active(self):
         if self.error is not None:
@@ -134,3 +140,4 @@ class FaceDetector:
         if self.thread is not None and self.thread.ident is not None:
             self.thread.join()
         self.thread = None
+        self.face_sample = None

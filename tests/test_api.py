@@ -254,7 +254,7 @@ class ApiTest(unittest.TestCase):
     def test_face_alert_streams_and_replays_under_detector_run_with_voice_off(self):
         self.addCleanup(self.action, "stop")
         with patch("hardware_sdk.camera.Camera.latest_frame", side_effect=lambda: (monotonic(), None)), \
-                patch("perception.face_detection.FaceClassifier.classify", return_value=(True, True)):
+                patch("perception.face_detection.FaceClassifier.classify", return_value=([{"x": .8, "y": .25, "aspect": 4/3}], True)):
             started = time()
             detector = self.action("run_behavior", name="detect_person")
             try:
