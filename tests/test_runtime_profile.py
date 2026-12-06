@@ -10,6 +10,7 @@ from runtime.behaviors.catalog import BUILTIN_BEHAVIORS
 from runtime.bindings import Binding
 from runtime.profile import RobotProfile
 from runtime.resources import Access
+from runtime.triggers import StartPolicy
 
 
 class RuntimeProfileTest(unittest.TestCase):
@@ -17,13 +18,13 @@ class RuntimeProfileTest(unittest.TestCase):
         binding = Binding("Toggle", fields({"on": {"type": "boolean"}}, required=["on"]),
                           {}, Mock(), Mock(), Mock())
         profile = RobotProfile(lambda: 0, dict, (), {"toggle": binding}, {"toggle": Behavior("toggle", requires={})},
-                               startup_behaviors=(("toggle", {"on": True}),))
+                               starts={"toggle": StartPolicy(launch={"on": True})})
         runtime = Runtime(profile)
         self.addCleanup(runtime.close)
         binding.start.assert_not_called()
         for action, message in [("unknown", "Unknown behavior"), ("toggle", "missing.*on")]:
             with self.subTest(action=action), self.assertRaisesRegex(ValueError, message):
-                Runtime(replace(profile, startup_behaviors=((action, {}),)))
+                Runtime(replace(profile, starts={action: StartPolicy(launch={})}))
 
     def test_behavior_requires_a_bound_capability_and_resources_from_the_robot(self):
         binding = Binding("Read sensor", fields({}), {"sensor": Access.READ}, Mock(), Mock(), Mock())

@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from contracts.action_schema import fields, validate
 from ..resources import Access
 from ..run import Run
+from ..triggers import START_MODES
 
 
 @dataclass(frozen=True)
@@ -17,11 +18,14 @@ class Behavior:
     statechart: type[Run] = Run
     lends: tuple[str, ...] = ()
     optional_borrow: tuple[str, ...] = ()
+    start_modes: tuple[str, ...] = START_MODES
     continuous: bool = False
     emits: tuple[str, ...] = ()
     handles: tuple[str, ...] = ()
 
     def __post_init__(self):
+        if set(self.start_modes) - set(START_MODES):
+            raise ValueError(f"Unknown behavior start mode in {self.start_modes}")
         if type(self.cycles) is not int or self.cycles < 1:
             raise ValueError("A behavior needs a positive integer cycle count")
         if any(mode not in (Access.READ, Access.WRITE) for mode in self.requires.values()):

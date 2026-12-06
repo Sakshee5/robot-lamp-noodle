@@ -2,12 +2,13 @@
 
 from collections.abc import Callable
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import ContextManager
 
 from contracts.action_schema import check_schema, fields, name_selector, validate
 from .behaviors import Behavior
 from .bindings import Binding
+from .triggers import StartPolicy, policy_for
 
 
 def behavior_parameters(behaviors, bindings):
@@ -48,7 +49,14 @@ class RobotProfile:
     bindings: dict[str, Binding]
     behaviors: dict[str, Behavior]
     device_sessions: tuple[tuple[str, Callable[[], ContextManager]], ...] = ()
-    startup_behaviors: tuple[tuple[str, dict], ...] = ()
+    starts: dict[str, StartPolicy] = field(default_factory=dict)
+
+    def start_policy(self, name):
+        return policy_for(name, self.behaviors[name], self.starts)
+
+    @property
+    def startup_behaviors(self):
+        return tuple((name, policy.launch) for name, policy in self.starts.items() if policy.launch is not None)
 
     def resolve(self, name, arguments):
         if name not in self.behaviors:
@@ -62,7 +70,10 @@ class RobotProfile:
             unknown = binding.claims.keys() - self.resources
             if unknown:
                 raise ValueError(f"{name} claims unknown resources: {sorted(unknown)}")
-        startup = {name for name, _ in self.startup_behaviors}
+        unknown = self.starts.keys() - self.behaviors.keys()
+        if unknown:
+            raise ValueError(f"Unknown behavior in start policy: {sorted(unknown)}")
+        explicit = {}
         entries = {}
         for name, behavior in self.behaviors.items():
             if name in ("stop", "cancel_run", "run_behavior") or behavior.capability == "stop":
@@ -74,6 +85,14 @@ class RobotProfile:
                 raise ValueError(f"{name}: binding does not satisfy behavior requirements")
             if behavior.arguments is not None:
                 validate(behavior.arguments, binding.parameters, f"run_behavior.{name}")
+            policy = self.start_policy(name)
+            enabled = policy.describe()
+            if enabled.keys() - behavior.start_modes:
+                raise ValueError(f"{name} does not support the configured start modes: {list(enabled)}")
+            for arguments in policy.automatic_arguments():
+                self.resolve(name, arguments)
+            if policy.explicit:
+                explicit[name] = behavior
             entries[name] = {
                 "capability": behavior.capability, "description": binding.description,
                 "parameters": deepcopy(behavior.parameters(binding)), "cycles": behavior.cycles,
@@ -81,14 +100,13 @@ class RobotProfile:
                 "statechart": behavior.statechart.__name__, "continuous": behavior.continuous,
                 "requires": dict(behavior.requires), "optional_borrow": list(behavior.optional_borrow),
                 "emits": sorted(binding.observations), "handles": sorted(binding.on_observation),
-                "on_startup": name in startup,
+                "on_startup": policy.launch is not None, "start_modes": list(behavior.start_modes),
+                "enabled_starts": enabled,
             }
-        for name, arguments in self.startup_behaviors:
-            self.resolve(name, arguments)
 
         catalog = {
             "run_behavior": {"name": "run_behavior", "description": "Start a configured robot behavior.",
-                             "parameters": behavior_parameters(self.behaviors, self.bindings), "behaviors": entries},
+                             "parameters": behavior_parameters(explicit, self.bindings), "behaviors": entries},
             "cancel_run": {"name": "cancel_run", "description": "Cancel one run by its run ID.",
                            "parameters": fields({"run_id": {"type": "string"}}, required=["run_id"])},
         }

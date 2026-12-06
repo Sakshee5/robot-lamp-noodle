@@ -33,7 +33,6 @@ class Conversation(StateChart):
         self.audio = audio
         self.tools = LampTools(parameters)
         self.worker = LiveWorker(audio, self.tools)
-        self.started_at = monotonic()
         self.pending_face_alert = None
         super().__init__()
 
@@ -94,8 +93,7 @@ def voice_binding(voice_audio, parameters):
         return True
 
     def notice_face(observed_at):
-        if observed_at >= session.started_at:
-            session.pending_face_alert = observed_at
+        session.pending_face_alert = observed_at
 
     def switch(enabled):
         session.send("return_speaker" if enabled else "lend_speaker")

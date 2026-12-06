@@ -11,11 +11,16 @@ from runtime.behaviors import supported_behaviors
 from runtime.behaviors.catalog import BUILTIN_BEHAVIORS
 from runtime.behaviors.soundtrack import with_soundtrack
 from runtime.profile import RobotProfile, behavior_parameters
+from runtime.triggers import StartPolicy, policy_for
 from voice_harness.session import voice_binding
 
 
 _DEFAULT_HARDWARE = object()
-START_ON_LAUNCH = ("idle_motion", "voice_session", "detect_person")
+LAMP_STARTS = {
+    "idle_motion": StartPolicy(launch={}),
+    "voice_session": StartPolicy(launch={}),
+    "detect_person": StartPolicy(launch={}),
+}
 AUDIO_DIR = Path(__file__).resolve().parents[1] / "assets" / "audio"
 DANCE_CLIPS = {
     "dance_gangnam": AUDIO_DIR / "gangnam-hook.wav",
@@ -24,7 +29,7 @@ DANCE_CLIPS = {
 }
 
 
-def lamp_profile(lamp=None, *, hardware=_DEFAULT_HARDWARE, repertoire=BUILTIN_BEHAVIORS):
+def lamp_profile(lamp=None, *, hardware=_DEFAULT_HARDWARE, repertoire=BUILTIN_BEHAVIORS, starts=None):
     lamp = Lamp() if lamp is None else lamp
     adapter = HardwareAdapter.from_hardware(MediaDevices() if hardware is _DEFAULT_HARDWARE else hardware)
     bindings = lamp_bindings(lamp)
@@ -44,6 +49,9 @@ def lamp_profile(lamp=None, *, hardware=_DEFAULT_HARDWARE, repertoire=BUILTIN_BE
             if name in bindings:
                 bindings[name] = with_soundtrack(bindings[name], player, clip, lamp.clock)
 
+    if starts is not None and starts.keys() - repertoire.keys():
+        raise ValueError(f"Unknown behavior in start policy: {sorted(starts.keys() - repertoire.keys())}")
+    policies = {**LAMP_STARTS, **(starts or {})}
     requested = {behavior.capability for behavior in repertoire.values()}
     if "detect_person" in requested and adapter.latest_frame is not None:
         if "detect_person" in bindings:
@@ -55,13 +63,13 @@ def lamp_profile(lamp=None, *, hardware=_DEFAULT_HARDWARE, repertoire=BUILTIN_BE
         if "voice_session" in bindings:
             raise ValueError("Duplicate capability in lamp profile: voice_session")
         body = {name: spec for name, spec in repertoire.items()
-                if spec.capability in lamp.capabilities}
+                if spec.capability in lamp.capabilities and policy_for(name, spec, policies).explicit}
         available_body = supported_behaviors(body, bindings, resources, resource_map=mapping)
         tools = behavior_parameters(available_body, bindings) if available_body else None
         bindings["voice_session"] = voice_binding(adapter.voice_audio, tools)
 
     behaviors = supported_behaviors(repertoire, bindings, resources, resource_map=mapping)
-    startup = tuple((name, {}) for name in START_ON_LAUNCH if name in behaviors)
+    starts = {name: policy for name, policy in policies.items() if name in behaviors}
     return RobotProfile(clock=lamp.clock, state=lamp.state, resources=tuple(resources), bindings=bindings,
                         behaviors=behaviors, device_sessions=device_sessions(adapter.capabilities),
-                        startup_behaviors=startup)
+                        starts=starts)

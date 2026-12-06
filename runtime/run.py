@@ -1,6 +1,7 @@
 """Shared admission and ownership lifecycle for behavior runs."""
 
 from copy import deepcopy
+from time import monotonic
 from uuid import uuid4
 
 from statemachine import State, StateChart
@@ -23,6 +24,7 @@ class Run(StateChart):
     fail = acquiring.to(failed) | running.to(failed)
 
     def __init__(self, action, arguments, binding, cycles, sdk_arguments, board):
+        self.observations_since = monotonic()
         self.run_id = uuid4().hex
         self.action = action
         self.arguments = deepcopy(arguments)
