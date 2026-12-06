@@ -22,6 +22,7 @@ LAMP_STARTS = {
     "idle_motion": StartPolicy(launch={}),
     "voice_session": StartPolicy(launch={}),
     "detect_person": StartPolicy(launch={}),
+    "greet_person": StartPolicy(events={"face_alert": {}}),
 }
 AUDIO_DIR = Path(__file__).resolve().parents[1] / "assets" / "audio"
 DANCE_CLIPS = {

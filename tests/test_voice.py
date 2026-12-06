@@ -175,8 +175,11 @@ class VoiceTest(TestCase):
             self.assertEqual(observation["event"], "face_alert")
             self.assertFalse(observation["speaker_available"])
             self.assertEqual(observation["motion"], "dance_gangnam")
-            alerts = [e for e in self.runtime.activity()["events"] if e["kind"] == "face_alert"]
+            events = self.runtime.activity()["events"]
+            alerts = [e for e in events if e["kind"] == "face_alert"]
             self.assertEqual([e["run_id"] for e in alerts], [detector["run_id"]])
+            blocked, = [e for e in events if e["name"] == "greet_person" and e["kind"] == "failed"]
+            self.assertEqual(blocked["error_code"], "RESOURCE_BUSY")
             self.assertEqual(self.runtime.get(voice)["status"], "RUNNING")
             self.runtime.cancel(dance["run_id"])
             self.assertEqual(self.runtime.resources()["audio.output"], {voice: "write"})
@@ -200,7 +203,7 @@ class VoiceTest(TestCase):
             self.runtime.state()
             events = self.runtime.activity()["events"]
             self.assertEqual([e["run_id"] for e in events if e["kind"] == "face_alert"], [detector["run_id"]])
-            self.assertEqual([e["name"] for e in events if e["kind"] == "requested"], ["detect_person"])
+            self.assertEqual([e["name"] for e in events if e["kind"] == "requested"], ["detect_person", "greet_person"])
             self.connect.assert_not_called()
             self.runtime.close()
 
@@ -243,27 +246,34 @@ class VoiceTest(TestCase):
                              [("event", "face_alert", detector["run_id"])])
             self.connect.assert_called_once()
 
-    def test_face_greeting_gesture_is_chosen_by_tool_call_and_allows_voice_playback(self):
-        voice = self.start_voice()
-        name = "greet_person"
-        tool = self.runtime.actions["run_behavior"]
-        self.assertIn(name, tool["parameters"]["properties"]["name"]["enum"])
-        self.runtime.run_behavior("idle_motion")
-        self.now += 5
-        self.runtime.profile.bindings["voice_session"].on_observation["face_alert"](monotonic())
-        alert = json.loads(self.event("session.commentary.append")["content"])
-        self.assertEqual(alert["event"], "face_alert")
-        self.assertEqual(self.runtime.state()["motion"], "idle_shift")
-        self.wire.tool("wave-hello", "run_behavior", {"name": name})
-        receipt = json.loads(self.event("response.item.create")["item"]["output"])
-        self.assertEqual(receipt["status"], "RUNNING")
-        self.send_audio()
-        self.until(lambda: np.any(self.render()))
-        self.assertEqual(self.runtime.resources()["audio.output"], {voice: "write"})
-        self.assertEqual(self.runtime.state()["motion"], name)
-        self.now += 6
-        self.assertEqual(self.runtime.get(receipt["run_id"])["status"], "SUCCESS")
-        self.assertTrue(self.runtime.state()["is_neutral"])
+    def test_face_alert_starts_gesture_and_allows_voice_playback_without_delegation(self):
+        self.runtime.close()
+        with patch("hardware_sdk.camera.Camera.open"), patch.object(FaceDetector, "start"), \
+                patch.object(FaceDetector, "active", return_value=True), \
+                patch.object(FaceDetector, "drain_alert_times", return_value=[]) as drain:
+            self.runtime = Runtime(lamp_profile(Lamp(lambda: self.now), hardware=MediaDevices()))
+            self.addCleanup(self.runtime.close)
+            voice = self.start_voice()
+            detector = self.runtime.run_behavior("detect_person")
+            self.runtime.run_behavior("idle_motion")
+            self.now += 5
+            self.assertEqual(self.runtime.state()["motion"], "idle_shift")
+            drain.return_value = [monotonic()]
+            self.runtime.state()
+            drain.return_value = []
+            alert = json.loads(self.event("session.commentary.append")["content"])
+            self.assertEqual(alert["event"], "face_alert")
+            self.assertTrue(alert["speaker_available"])
+            self.assertEqual(alert["motion"], "greet_person")
+            admitted, = [e for e in self.runtime.activity()["events"]
+                         if e["name"] == "greet_person" and e["kind"] == "admitted"]
+            self.assertEqual(admitted["parent_run_id"], detector["run_id"])
+            self.send_audio()
+            self.until(lambda: np.any(self.render()))
+            self.assertEqual(self.runtime.resources()["audio.output"], {voice: "write"})
+            self.now += 6
+            self.assertEqual(self.runtime.get(admitted["run_id"])["status"], "SUCCESS")
+            self.assertTrue(self.runtime.state()["is_neutral"])
 
     def test_stop_as_live_handshake_completes(self):
         async def check():

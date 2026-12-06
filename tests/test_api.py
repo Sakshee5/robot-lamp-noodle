@@ -252,6 +252,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(replay["events"][-3:], update["events"])
 
     def test_face_alert_streams_and_replays_under_detector_run_with_voice_off(self):
+        self.addCleanup(self.action, "stop")
         with patch("hardware_sdk.camera.Camera.latest_frame", side_effect=lambda: (monotonic(), None)), \
                 patch("perception.face_detection.FaceClassifier.classify", return_value=(True, True)):
             started = time()

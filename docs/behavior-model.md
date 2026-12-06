@@ -21,7 +21,7 @@ Suppose a caller could ask for `greet_in_place`. The table sketches how four pro
 |---|---|---|---|
 | Unitree Go2 with `camera.rgb`, `lidar.scan`, `base.motion` | A camera detector reports a visitor | Lift a paw | `base.motion` |
 | Dexmate Vega with `camera.rgb`, `camera.depth`, `base.motion`, `arm.left`, `arm.right`, `torso.motion` | A camera detector reports a visitor | Wave the right arm | `arm.right` |
-| Five-joint lamp with `camera.rgb`, `lamp.motion`, `lamp.led` | A backend requests a greeting | Turn toward the viewer and blink | `lamp.motion`, `lamp.led` |
+| Five-joint lamp with `camera.rgb`, `lamp.motion`, `lamp.led` | A camera detector reports a visitor | Turn toward the viewer and blink | `lamp.motion`, `lamp.led` |
 | Laptop with `camera.rgb`, `audio.input`, `audio.output`, `display` | A speech behavior recognizes “hi” | Render “Hello!” | `display` |
 
 On the laptop, recognizing “hi” uses the microphone. Once that event has been emitted, drawing text only needs the display. Likewise, the Go2 detector can read the camera while the greeting uses the base. If the greeting itself needed to track the person throughout the paw lift, its requirements would include camera access too.
@@ -30,7 +30,7 @@ Give a variation its own public name when the caller needs to choose it. For exa
 
 ## Why behaviors run independently
 
-A detector can answer “Did someone arrive?” even on a machine with no way to speak. It emits `face_alert` and continues watching. With the default lamp profile, an active `voice_session` receives the alert. If voice is absent or stopped, the encounter still appears in the detector’s trace. A different profile can use the same alert to start a silent greeting. The detector needs no knowledge of the response.
+A detector can answer “Did someone arrive?” even on a machine with no way to speak. It emits `face_alert` and continues watching. The default lamp profile uses the alert to start `greet_person`, even with voice off. An active `voice_session` also receives the alert and can greet the visitor aloud. The detector needs no knowledge of the response.
 
 The greeting also works on a robot with no detector. Its profile can enable an explicit backend call, a launch rule, a schedule, or a start rule for an event another behavior emits. **Starting a run and handling an event inside an existing run are separate choices.** For example, a profile can opt into starting voice on a face alert. When a voice session is already running, it handles the observation in that session. [Configuring behavior starts](runtime-guide.md#configuring-behavior-starts)
 

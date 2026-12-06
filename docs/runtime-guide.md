@@ -4,7 +4,7 @@ Start Noodle with the [README quickstart](../README.md#run-the-simulator). Run t
 
 ## Read the dashboard
 
-In **Request trace**, look for **detect_person**. Each new encounter brings that run to the top with **Face detected at** and the local time. Expand it to see each retained `camera.rgb · face_alert` entry. This works with `--no-voice` and when Noodle keeps listening. A spoken or gestured reply is optional.
+In **Request trace**, look for **detect_person**. Its **Face detected at** field shows the latest encounter in local time. Expand it to see each retained `camera.rgb · face_alert` entry. Look for a separate `greet_person` run to see whether the gesture started or a resource was busy. Both entries are visible with `--no-voice`.
 
 **Resources** shows which runs own each endpoint. Expand a dance in **Request trace** to follow the GPT-Live tool call, speaker loan, and outcome. Reconnecting restores the latest 256 activity events across all runs. The trace contains run metadata and camera observation times. Camera frames, audio and transcripts stay out of the activity stream.
 
@@ -53,11 +53,11 @@ To start a behavior that has explicit calls enabled, use `POST /api/v1/actions/r
 
 ## Voice and speaker ownership
 
-With a webcam configured, the CLI also starts `detect_person`. Look toward the camera for about half a second. The detector emits one `face_alert` for the encounter. An active voice session can use the fresh observation, current motion, light effect and speaker availability to decide whether to say hello, gesture, or keep listening. When greeting someone, Noodle can call `run_behavior` with `{"name":"greet_person"}` while speaking. The same gesture is available as `lamp.execute("greet_person", {})` in the SDK. Camera frames stay on the host.
+With a webcam configured, the CLI also starts `detect_person`. Look toward the camera for about half a second. The detector emits one `face_alert` for the encounter. The default profile uses the alert to start `greet_person`, which turns the lamp toward the visitor and blinks. An active voice session can say hello alongside the gesture once the person finishes speaking. It stays silent while the speaker is unavailable. The same gesture is available as `lamp.execute("greet_person", {})` in the SDK. Camera frames stay on the host.
 
 Detection treats the whole camera view as one encounter. It re-arms after three seconds of fresh samples with no detected frontal or profile face. Once re-armed, it raises a new alert as soon as it detects a frontal face for half a second. Detection runs independently of voice, so canceling the detector leaves the conversation running. To restart detection, POST `{"name":"detect_person"}` to `/api/v1/actions/run_behavior`. Use `--camera none` to start without camera behaviors.
 
-The CLI calls `runtime.launch()` once after opening the server. By default, a lamp with duplex audio starts voice at launch. A running voice session receives fresh face alerts. When voice is stopped or absent, the detector records the alert in the trace and continues watching. `--no-voice` makes voice explicit-call-only on the default lamp. To start or retry it directly:
+The CLI calls `runtime.launch()` once after opening the server. By default, a lamp with duplex audio starts voice at launch. A running voice session receives fresh face alerts. The physical greeting also works when voice is stopped or absent. `--no-voice` makes voice explicit-call-only on the default lamp. To start or retry it directly:
 
 ```sh
 curl -sS http://127.0.0.1:8765/api/v1/actions/run_behavior \
@@ -96,7 +96,7 @@ profile = lamp_profile(starts={
 
 - `explicit` controls calls from Python, HTTP and voice tools. It defaults to true in a policy. The explicit call schema lists eligible behavior names.
 - `launch={...}` supplies arguments on host launch. Embedded hosts call `runtime.launch()` to apply launch rules once.
-- `events={"face_alert": {...}}` starts the named behavior with those arguments when the detector emits an alert. A running target receives the observation if it declares a matching handler. To greet silently on a camera-only robot, put this rule on `greet_person`.
+- `events={"face_alert": {...}}` starts the named behavior with those arguments when the detector emits an alert. A running target receives the observation if it declares a matching handler. The lamp enables this rule on `greet_person` by default. Set `"greet_person": StartPolicy()` in the profile overrides for explicit greetings only.
 - `schedule=Schedule(every_s=..., arguments={...})` uses the profile's monotonic clock. The first interval begins at runtime construction. On refresh the runtime makes at most one attempt per due behavior, skips a target already running, and resumes its cadence after missed ticks. The HTTP server drives refreshes. Embedded hosts drive them by polling. A busy resource produces the usual failed admission in the trace.
 
 Each catalog entry shows `start_modes` and `enabled_starts`. Each activity record includes the actual `trigger`. An event-started run also records `trigger_event` and the emitting run's `parent_run_id`. Canceling a run ends that invocation. Future enabled events and intervals can start another.

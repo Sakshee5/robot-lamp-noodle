@@ -58,12 +58,12 @@ class StartTriggersTest(TestCase):
         runtime.state()
         self.assertFalse(any(runtime.resources().values()))
 
-    def test_camera_only_face_event_can_be_observed_or_start_a_selected_gesture(self):
+    def test_camera_only_greeting_is_enabled_by_default_and_can_be_disabled(self):
         for routed in (False, True):
             with self.subTest(routed=routed), patch("hardware_sdk.camera.Camera.open"), \
                     patch.object(FaceDetector, "start"), patch.object(FaceDetector, "active", return_value=True), \
                     patch.object(FaceDetector, "drain_alert_times", side_effect=[[monotonic()], []]):
-                starts = {"greet_person": StartPolicy(events={"face_alert": {}})} if routed else {}
+                starts = {} if routed else {"greet_person": StartPolicy()}
                 runtime = self.runtime(hardware=MediaDevices(microphone=None, speaker=None), starts=starts)
                 source = runtime.run_behavior("detect_person")
                 runtime.state()
