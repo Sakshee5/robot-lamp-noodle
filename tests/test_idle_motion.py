@@ -19,7 +19,7 @@ class IdleMotionTest(unittest.TestCase):
         self.assertFalse(self.runtime.resources()["lamp.motion"])
         self.assertIsNone(self.runtime.state()["motion"])
         self.now = 5
-        with patch("robot_profiles.idle_motion.randint", return_value=30), \
+        with patch("runtime.behaviors.idle_motion.randint", return_value=30), \
                 patch.object(self.lamp, "play_idle_window", wraps=self.lamp.play_idle_window) as play:
             self.assertEqual(self.runtime.state()["motion"], "idle_shift")
             self.now = 12
@@ -44,7 +44,7 @@ class IdleMotionTest(unittest.TestCase):
         self.assertEqual(events, ["requested", "admitted", "idle_acquired", "idle_yielded", "idle_acquired"])
 
     def test_short_rests_release_motion_and_each_phase_gets_a_fresh_draw(self):
-        with patch("robot_profiles.idle_motion.randint", side_effect=[1, 1, 30, 13, 2]) as draw:
+        with patch("runtime.behaviors.idle_motion.randint", side_effect=[1, 1, 30, 13, 2]) as draw:
             for now, moving in [(5, True), (5.5, True), (6, False), (6.9, False), (7, True),
                                 (36.9, True), (37.000001, False), (49.9, False), (50.000001, True)]:
                 self.now = now
@@ -57,7 +57,7 @@ class IdleMotionTest(unittest.TestCase):
             self.assertEqual(self.runtime.get(self.idle)["status"], "RUNNING")
 
     def test_foreground_during_rest_restarts_five_second_eligibility_delay(self):
-        with patch("robot_profiles.idle_motion.randint", side_effect=[1, 3, 15]):
+        with patch("runtime.behaviors.idle_motion.randint", side_effect=[1, 3, 15]):
             self.now = 5
             self.runtime.state()
             self.now = 6

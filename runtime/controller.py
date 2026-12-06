@@ -5,6 +5,7 @@ from collections import OrderedDict
 from contextlib import ExitStack
 from copy import deepcopy
 from functools import partial
+from math import inf, nextafter
 from threading import Lock
 from time import monotonic, time
 
@@ -29,6 +30,16 @@ class Runtime:
         self._active = {}
         self._history = OrderedDict()
         self._closed = False
+        self._launched = False
+        self._observations = []
+        self._event_starts = {}
+        self._schedules = {}
+        now = profile.clock()
+        for name, policy in profile.starts.items():
+            for event, arguments in policy.events.items():
+                self._event_starts.setdefault(event, []).append((name, arguments))
+            if policy.schedule:
+                self._schedules[name] = (now + policy.schedule.every_s, policy.schedule)
         with ExitStack() as sessions:
             for resource, open_session in profile.device_sessions:
                 try:
@@ -52,10 +63,60 @@ class Runtime:
             for observed_at in drain():
                 # Preserve the capture time even when the host refreshes late.
                 self._activity.record(run.run_id, kind, timestamp=time() - (monotonic() - observed_at))
-                for listener in self._active.values():
-                    handler = listener.binding.on_observation.get(kind)
-                    if handler:
-                        handler(observed_at)
+                self._observations.append((kind, observed_at, run.run_id))
+
+    def _active_behavior(self, name):
+        return next((run for run in self._active.values() if run.arguments.get("name") == name), None)
+
+    def _deliver(self, run, kind, observed_at):
+        handler = run.binding.on_observation.get(kind)
+        if handler:
+            try:
+                handler(observed_at)
+            except Exception as exc:
+                self._fail(run, exc)
+                self._archive(run)
+
+    def _dispatch_observations(self):
+        # Process a snapshot so an event emitted by a new run waits for the next tick.
+        observations, self._observations = self._observations, []
+        for kind, observed_at, source in observations:
+            active_names = {run.arguments.get("name") for run in self._active.values()}
+            for run in list(self._active.values()):
+                if observed_at >= run.observations_since:
+                    self._deliver(run, kind, observed_at)
+            for name, arguments in self._event_starts.get(kind, ()):
+                if name in active_names:
+                    continue
+                result = self._start("run_behavior", {"name": name, "arguments": arguments},
+                                     trigger="event", parent_run_id=source, event=kind)
+                run = self._active.get(result["run_id"])
+                if run:
+                    # The triggering observation predates this new run by construction.
+                    run.observations_since = min(run.observations_since, observed_at)
+                    self._deliver(run, kind, observed_at)
+
+    def _run_schedules(self):
+        now = self.profile.clock()
+        for name, (due, schedule) in self._schedules.items():
+            if now >= due:
+                # Coalesce missed ticks and keep the interval anchored to the original cadence.
+                remaining = schedule.every_s - (now - due) % schedule.every_s
+                next_due = max(now + remaining, nextafter(now, inf))
+                self._schedules[name] = (next_due, schedule)
+                if self._active_behavior(name) is None:
+                    self._start("run_behavior", {"name": name, "arguments": schedule.arguments}, trigger="schedule")
+
+    def launch(self):
+        """Submit the profile's launch rules once, after the host is ready."""
+        with self._lock:
+            if self._closed:
+                raise ValueError("Runtime is closed")
+            if self._launched:
+                return []
+            self._launched = True
+            return [self._start("run_behavior", {"name": name, "arguments": arguments}, trigger="launch")
+                    for name, arguments in self.profile.startup_behaviors if self._active_behavior(name) is None]
 
     def _archive(self, run):
         if self._active.pop(run.run_id, None) is not None:
@@ -68,7 +129,9 @@ class Runtime:
             self._history.popitem(last=False)
         return deepcopy(result)
 
-    def _refresh(self):
+    def _refresh(self, *, allow_starts=True):
+        if self._closed:
+            return self.profile.state()
         state = self.profile.state()
         for run in list(self._active.values()):
             try:
@@ -79,6 +142,12 @@ class Runtime:
                 state = self.profile.state()
             if run.is_terminated:
                 self._archive(run)
+        if not allow_starts:
+            return state
+        if self._observations or self._schedules:
+            self._dispatch_observations()
+            self._run_schedules()
+            state = self.profile.state()
         # Service device-originated requests after reconciling terminal outcomes.
         for run in list(self._active.values()):
             if run.binding.service is not None:
@@ -137,6 +206,7 @@ class Runtime:
     def _cancel_all(self):
         for run in list(self._active.values()):
             self._cancel(run)
+        self._observations.clear()
 
     def cancel(self, run_id):
         with self._lock:
@@ -159,18 +229,21 @@ class Runtime:
         with self._lock:
             if self._closed:
                 raise ValueError("Runtime is closed")
-            self._refresh()
+            self._refresh(allow_starts=action != "stop")
             return self._execute(action, arguments)
 
     def _execute(self, action, arguments, *, parent_run_id=None, call_id=None):
         validate(arguments, self.actions[action]["parameters"])
+        return self._start(action, arguments, trigger="explicit", parent_run_id=parent_run_id, call_id=call_id)
+
+    def _start(self, action, arguments, *, trigger, parent_run_id=None, call_id=None, event=None):
         name = arguments["name"] if action == "run_behavior" else action
         if action == "run_behavior":
             chart, binding, cycles, sdk_arguments = self.profile.resolve(name, arguments.get("arguments", {}))
         else:
             chart, binding, cycles, sdk_arguments = Run, self.profile.bindings[action], 1, arguments
         run = chart(action, arguments, binding, cycles, sdk_arguments, self._board)
-        self._activity.begin(run, name, parent_run_id, call_id)
+        self._activity.begin(run, name, parent_run_id, call_id, trigger, event)
         try:
             run.admit(self._active.values())
         except Exception as exc:
@@ -188,6 +261,7 @@ class Runtime:
             run.play(self.profile.clock())
             if run.duration_s == 0:
                 run.refresh(self.profile, self.profile.state())
+                self._record_observations(run)
         except Exception as exc:
             self._fail(run, exc)
         if run.is_terminated:

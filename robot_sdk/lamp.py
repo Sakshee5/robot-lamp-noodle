@@ -5,7 +5,7 @@ from contracts.action_schema import number, validate
 from .capabilities.catalog import build_catalog
 from .capabilities.definitions import Composition, Output
 from .capabilities.idle import idle_gesture, idle_window
-from .capabilities.primitives import build_primitives
+from .capabilities.primitives import DEFAULT_JOINT_DURATION_S, build_primitives
 from .lamp_model import NEUTRAL_POSE_DEG, load_joints
 from .timeline import Timeline
 
@@ -65,7 +65,7 @@ class Lamp:
         return now
 
     def _move_joints(self, arguments, now):
-        beats = [(arguments.get("duration_s", 0.5), arguments["joints"])]
+        beats = [(arguments.get("duration_s", DEFAULT_JOINT_DURATION_S), arguments["joints"])]
         self.motion = Timeline(self.motion.sample(now), now, beats, self.speeds)
         self.motion_name = "move_joints"
         return self.motion.end

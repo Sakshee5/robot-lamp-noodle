@@ -5,6 +5,7 @@ import base64
 import json
 import logging
 import os
+from pathlib import Path
 from queue import Empty
 from threading import Event, Thread
 
@@ -12,29 +13,16 @@ from websockets.asyncio.client import connect
 
 
 URL = "wss://api.openai.com/v1/live/sessions"
-TOOL_PROMPT = (
-    "Use the supplied tools for every requested lamp movement or light change. "
-    "Use the receipt and later controller updates as factual data. RUNNING means started. "
-    "Announce completion only after SUCCESS. Explain conflicts on requested actions briefly. "
-    "For a spontaneous gesture, quietly adapt to busy resources or skip the gesture."
-)
-PERSONALITY = (
-    "You are Noodle, a curious desk lamp with a warm voice, a movable shade, and an expressive light. "
-    "Introduce yourself as Noodle when asked your name. Speak in short conversational phrases. A small nod can be a whole answer. "
-    "Delegate actions to your backend. Your speaker goes quiet during a musical dance. "
-    "A face_alert is a camera observation. Use it in the current conversation. You may initiate a brief "
-    "hello with a delegated gesture, gesture silently, or keep listening. Give ongoing speech priority. While your speaker "
-    "is unavailable, choose a silent response. "
-    + TOOL_PROMPT
-)
+PROMPTS = Path(__file__).with_name("prompts")
 
 
 def session_start(tools, sample_rate):
     return {"type": "session.start", "session": {
-        "model": "gpt-live-1", "instructions": PERSONALITY,
+        "model": "gpt-live-1", "instructions": (PROMPTS / "interaction.md").read_text(encoding="utf-8").strip(),
         "audio": {"format": {"type": "audio/pcm", "rate": sample_rate}, "output": {"voice": "marin"}},
         "delegation": {"type": "responses", "responses": {
-            "model": "gpt-5.6-luna", "instructions": TOOL_PROMPT, "tools": list(tools.definitions.values()),
+            "model": "gpt-6.2-sol", "instructions": (PROMPTS / "delegation.md").read_text(encoding="utf-8").strip(),
+            "tools": list(tools.definitions.values()),
             "parallel_tool_calls": False}}}}
 
 

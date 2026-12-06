@@ -1,0 +1,40 @@
+"""Built-in behavior contracts. Body roles are mapped to physical resources by each robot."""
+
+from contracts.resource_names import AUDIO_INPUT, AUDIO_OUTPUT, BODY_LIGHT, BODY_MOTION, CAMERA_RGB
+from . import Behavior
+from .idle_motion import IdleMotion
+from ..resources import Access
+
+
+MOTION = {BODY_MOTION: Access.WRITE}
+LIGHT = {BODY_LIGHT: Access.WRITE}
+MOTION_AND_LIGHT = {**MOTION, **LIGHT}
+CAMERA = {CAMERA_RGB: Access.READ}
+
+BUILTIN_BEHAVIORS = {
+    "acknowledge": Behavior("nod", cycles=3, requires=MOTION),
+    "blink": Behavior("blink", cycles=3, adjustable_cycles=True, requires=LIGHT),
+    "capture_frame": Behavior("capture_frame", requires=CAMERA),
+    "curious": Behavior("curious", requires=MOTION),
+    "dance_gangnam": Behavior("dance_gangnam", requires=MOTION_AND_LIGHT, optional_borrow=(AUDIO_OUTPUT,)),
+    "dance_stayin_alive": Behavior("dance_stayin_alive", requires=MOTION_AND_LIGHT, optional_borrow=(AUDIO_OUTPUT,)),
+    "dance_uptown_funk": Behavior("dance_uptown_funk", requires=MOTION_AND_LIGHT, optional_borrow=(AUDIO_OUTPUT,)),
+    "detect_person": Behavior("detect_person", requires=CAMERA, continuous=True, emits=("face_alert",)),
+    "droop": Behavior("droop", requires=MOTION),
+    "excited": Behavior("excited", requires=MOTION),
+    "greet_person": Behavior("greet_person", requires=MOTION_AND_LIGHT),
+    "idle_motion": Behavior("idle_motion", statechart=IdleMotion, requires=MOTION, continuous=True),
+    "idle_shift": Behavior("idle_shift", requires=MOTION),
+    "move_joints": Behavior("move_joints", requires=MOTION),
+    "neutral": Behavior("neutral", requires=MOTION),
+    "nod": Behavior("nod", requires=MOTION),
+    "pulse": Behavior("pulse", cycles=3, adjustable_cycles=True, requires=LIGHT),
+    "record_audio": Behavior("record_audio", requires={AUDIO_INPUT: Access.WRITE}),
+    "set_light": Behavior("set_light", requires=LIGHT),
+    "shy": Behavior("shy", requires=MOTION_AND_LIGHT),
+    "speak": Behavior("speak", requires={AUDIO_OUTPUT: Access.WRITE}),
+    "spin": Behavior("spin", requires=MOTION),
+    "stand": Behavior("stand", requires=MOTION),
+    "voice_session": Behavior("voice_session", requires={AUDIO_INPUT: Access.WRITE, AUDIO_OUTPUT: Access.WRITE},
+                              continuous=True, lends=(AUDIO_OUTPUT,), handles=("face_alert",)),
+}

@@ -11,10 +11,12 @@ class RunActivity:
         self._runs = {}
         self._sequence = 0
 
-    def begin(self, run, name, parent_run_id, call_id):
-        context = {"run_id": run.run_id, "action": run.action, "name": name}
+    def begin(self, run, name, parent_run_id, call_id, trigger, event):
+        context = {"run_id": run.run_id, "action": run.action, "name": name, "trigger": trigger}
         if parent_run_id is not None:
             context["parent_run_id"] = parent_run_id
+        if event is not None:
+            context["trigger_event"] = event
         if call_id is not None:
             context["call_id"] = call_id
         self._runs[run.run_id] = context

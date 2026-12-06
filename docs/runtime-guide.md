@@ -28,11 +28,11 @@ curl -sS "$api/resources"
 
 ## Use the API
 
-Every behavior starts through `POST /api/v1/actions/run_behavior`. Supply its `name` and, when needed, an `arguments` object. For example, `{"name":"set_light","arguments":{"brightness":0.4}}` sets the bulb brightness. Python callers use `runtime.run_behavior("set_light", {"brightness": 0.4})`. The two operator controls are `stop` and `cancel_run`.
+To start a behavior that has explicit calls enabled, use `POST /api/v1/actions/run_behavior`. Supply its `name` and, when needed, an `arguments` object. For example, `{"name":"set_light","arguments":{"brightness":0.4}}` sets the bulb brightness. Python callers use `runtime.run_behavior("set_light", {"brightness": 0.4})`. The two operator controls are `stop` and `cancel_run`.
 
 | Method | Route | Result |
 |---|---|---|
-| GET | `/api/v1/actions` | The `run_behavior.behaviors` map lists each configured behavior’s arguments, claims, lending permissions, startup policy, and observations |
+| GET | `/api/v1/actions` | The `run_behavior.behaviors` map lists each configured behavior’s arguments, claims, lending permissions, supported and enabled start modes, and observations |
 | POST | `/api/v1/actions/{name}` | Submit JSON arguments. Returns a run ID, status, message, requested claims, and planned duration in seconds. For `cancel_run`, returns the targeted run |
 | GET | `/api/v1/runs/{run_id}` | Inspect a run and its outcome or error |
 | GET | `/api/v1/resources` | Configured resource inventory with current owners and access modes |
@@ -56,7 +56,7 @@ With a webcam configured, the CLI also starts `detect_person`. Look toward the c
 
 Detection treats the whole camera view as one encounter. It re-arms after three seconds of fresh samples with no detected frontal or profile face, and applies a 30-second cooldown between alerts. An encounter that starts during cooldown stays suppressed until the next departure. Detection runs independently of voice, so canceling the detector leaves the conversation running. To restart detection, POST `{"name":"detect_person"}` to `/api/v1/actions/run_behavior`. Use `--camera none` to start without camera behaviors.
 
-The CLI submits the profile’s `startup_behaviors` in order. The lamp profile includes `voice_session` when both audio endpoints are configured. Embedded runtimes and `--no-voice` wait for an explicit voice trigger. This request starts or retries a conversation on a configured lamp.
+The CLI calls `runtime.launch()` once after opening the server. By default, a lamp with duplex audio starts voice at launch. A running voice session receives fresh face alerts. When voice is stopped or absent, the detector records the alert in the trace and continues watching. `--no-voice` makes voice explicit-call-only on the default lamp. To start or retry it directly:
 
 ```sh
 curl -sS http://127.0.0.1:8765/api/v1/actions/run_behavior \
@@ -75,6 +75,29 @@ Under `run_behavior.behaviors`, `voice_session.lend` includes `audio.output`, an
 | Another recording or speech request arrives | It receives `RESOURCE_BUSY` while its device is owned. |
 
 The model calls `run_behavior` with a movement or light behavior name, including `move_joints` and `set_light`. Each accepted command has its own run ID and can finish even if voice disconnects. The existing operator controls `cancel_run` and `stop` remain available over HTTP. For acoustic echo control, use a headset or an echo-canceling host audio device.
+
+## Configuring behavior starts
+
+The [behavior model](behavior-model.md#why-behaviors-run-independently) explains how an event can start a run or reach an existing one.
+
+A behavior's `start_modes` declares which of `explicit`, `launch`, `event`, and `schedule` it accepts. Built-in behaviors support all four. A profile chooses enabled starts per behavior. Unspecified lamp entries retain their defaults. Each override replaces the entire policy for that behavior. The following opt-in example changes the defaults so a face encounter starts voice and the runtime blinks once every 30 seconds.
+
+```python
+from robot_profiles.lamp import lamp_profile
+from runtime.triggers import Schedule, StartPolicy
+
+profile = lamp_profile(starts={
+    "voice_session": StartPolicy(explicit=False, events={"face_alert": {}}),
+    "blink": StartPolicy(schedule=Schedule(every_s=30, arguments={"cycles": 1})),
+})
+```
+
+- `explicit` controls calls from Python, HTTP and voice tools. It defaults to true in a policy. The explicit call schema lists eligible behavior names.
+- `launch={...}` supplies arguments on host launch. Embedded hosts call `runtime.launch()` to apply launch rules once.
+- `events={"face_alert": {...}}` starts the named behavior with those arguments when the detector emits an alert. A running target receives the observation if it declares a matching handler. To greet silently on a camera-only robot, put this rule on `greet_person`.
+- `schedule=Schedule(every_s=..., arguments={...})` uses the profile's monotonic clock. The first interval begins at runtime construction. On refresh the runtime makes at most one attempt per due behavior, skips a target already running, and resumes its cadence after missed ticks. The HTTP server drives refreshes. Embedded hosts drive them by polling. A busy resource produces the usual failed admission in the trace.
+
+Each catalog entry shows `start_modes` and `enabled_starts`. Each activity record includes the actual `trigger`. An event-started run also records `trigger_event` and the emitting run's `parent_run_id`. Canceling a run ends that invocation. Future enabled events and intervals can start another.
 
 ## Host webcam, microphone, and speaker
 

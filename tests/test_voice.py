@@ -7,7 +7,7 @@ from queue import Empty, Queue
 from threading import Event
 from time import monotonic, sleep
 from unittest import TestCase
-from unittest.mock import Mock, call, patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -17,6 +17,7 @@ from hardware_sdk.face_detection import FaceDetector
 from robot_profiles.lamp import lamp_profile
 from robot_sdk import Lamp
 from runtime import Runtime
+from runtime.triggers import StartPolicy
 from voice_harness.live import converse
 from voice_harness.tools import LampTools
 
@@ -108,7 +109,9 @@ class VoiceTest(TestCase):
         self.assertEqual(start["model"], "gpt-live-1")
         self.assertIn("You are Noodle", start["instructions"])
         self.assertEqual(start["audio"]["format"], {"type": "audio/pcm", "rate": 24000})
-        tools = start["delegation"]["responses"]["tools"]
+        delegation = start["delegation"]["responses"]
+        self.assertEqual(delegation["model"], "gpt-6.2-sol")
+        tools = delegation["tools"]
         self.assertEqual([tool["name"] for tool in tools], ["run_behavior"])
         allowed = set(tools[0]["parameters"]["properties"]["name"]["enum"])
         self.assertTrue({"move_joints", "set_light", "blink", "greet_person"} <= allowed)
@@ -117,6 +120,23 @@ class VoiceTest(TestCase):
 
     def behavior(self, name):
         return self.runtime.run_behavior(name)
+
+    def test_voice_and_delegate_receive_their_respective_body_language_instructions(self):
+        self.runtime.run_behavior("voice_session")
+        start = self.event("session.start")["session"]
+        self.assertIn("silent acknowledgment", start["instructions"])
+        self.assertNotIn("run_behavior", start["instructions"])
+        backend = start["delegation"]["responses"]
+        self.assertIn("social intent", backend["instructions"])
+        tool, = backend["tools"]
+        selector = tool["parameters"]["properties"]["name"]
+        repertoire = dict(line.split(" — ", 1) for line in selector["description"].splitlines())
+        self.assertEqual(set(repertoire), set(selector["enum"]))
+        self.assertIn("Flash off and on", repertoire["blink"])
+        self.assertIn("Omit cycles for 3 repetitions", repertoire["blink"])
+        self.assertIn("3 times per call", repertoire["acknowledge"])
+        self.assertNotIn("3 times", repertoire["nod"])
+        self.assertIn("lean in", repertoire["curious"])
 
     def render(self):
         out = np.zeros((441, 1), dtype=np.float32)
@@ -168,18 +188,60 @@ class VoiceTest(TestCase):
             self.assertEqual(self.runtime.get(voice)["status"], "RUNNING")
             self.assertTrue(self.wire.sent.empty())
 
-    def test_voice_drops_face_alerts_from_before_this_session(self):
-        before = monotonic()
-        self.start_voice()
-        notice = self.runtime.profile.bindings["voice_session"].on_observation["face_alert"]
-        notice(before)
-        self.wire.tool("after-stale-face", "run_behavior", {"name": "nod"})
-        self.event("response.item.create")
-        self.assertFalse(any(e["type"] == "session.commentary.append" for e in self.received))
-        notice(monotonic())
-        alert = json.loads(self.event("session.commentary.append")["content"])
-        self.assertTrue(alert["speaker_available"])
-        self.assertEqual(alert["event"], "face_alert")
+    def test_default_face_alert_is_traced_without_starting_an_idle_voice_session(self):
+        self.runtime.close()
+        with patch("hardware_sdk.camera.Camera.open"), patch.object(FaceDetector, "start"), \
+                patch.object(FaceDetector, "active", return_value=True), \
+                patch.object(FaceDetector, "drain_alert_times", side_effect=[[monotonic()], []]):
+            self.runtime = Runtime(lamp_profile(hardware=MediaDevices()))
+            self.addCleanup(self.runtime.close)
+            self.assertIn("voice_session", self.runtime.profile.behaviors)
+            detector = self.runtime.run_behavior("detect_person")
+            self.runtime.state()
+            events = self.runtime.activity()["events"]
+            self.assertEqual([e["run_id"] for e in events if e["kind"] == "face_alert"], [detector["run_id"]])
+            self.assertEqual([e["name"] for e in events if e["kind"] == "requested"], ["detect_person"])
+            self.connect.assert_not_called()
+            self.runtime.close()
+
+    def test_face_trigger_starts_voice_and_delivers_to_the_same_conversation(self):
+        self.runtime.close()
+        observations = []
+
+        def drain(detector):
+            batch = observations.copy()
+            observations.clear()
+            return batch
+
+        with patch("hardware_sdk.camera.Camera.open"), patch.object(FaceDetector, "start"), \
+                patch.object(FaceDetector, "active", return_value=True), patch.object(FaceDetector, "drain_alert_times", drain):
+            starts = {"voice_session": StartPolicy(explicit=False, events={"face_alert": {}}),
+                      "nod": StartPolicy(explicit=False)}
+            self.runtime = Runtime(lamp_profile(hardware=MediaDevices(), starts=starts))
+            self.addCleanup(self.runtime.close)
+            detector = self.runtime.run_behavior("detect_person")
+            with self.assertRaises(ValueError):
+                self.runtime.run_behavior("voice_session")
+            before = monotonic() - 0.5
+            observations.append(monotonic())
+            start = self.event("session.start")["session"]
+            tool = start["delegation"]["responses"]["tools"][0]
+            self.assertNotIn("nod", tool["parameters"]["properties"]["name"]["enum"])
+            alert = self.event("session.commentary.append")
+            self.assertEqual(json.loads(alert["content"])["event"], "face_alert")
+            # A delayed observation from before this run must not enter the conversation.
+            observations.append(before)
+            self.runtime.state()
+            self.wire.tool("after-stale-face", "run_behavior", {"name": "blink"})
+            self.event("response.item.create")
+            self.assertFalse(any(e["type"] == "session.commentary.append" for e in self.received))
+            observations.append(monotonic())
+            self.assertEqual(json.loads(self.event("session.commentary.append")["content"])["event"], "face_alert")
+            starts = [e for e in self.runtime.activity()["events"]
+                      if e["name"] == "voice_session" and e["kind"] == "requested"]
+            self.assertEqual([(e["trigger"], e["trigger_event"], e["parent_run_id"]) for e in starts],
+                             [("event", "face_alert", detector["run_id"])])
+            self.connect.assert_called_once()
 
     def test_face_greeting_gesture_is_chosen_by_tool_call_and_allows_voice_playback(self):
         voice = self.start_voice()
@@ -370,7 +432,8 @@ class VoiceTest(TestCase):
 
         def profile_with_startup(hardware):
             profile = lamp_profile(hardware=hardware)
-            return replace(profile, startup_behaviors=(light, *profile.startup_behaviors, nod))
+            return replace(profile, starts={"set_light": StartPolicy(launch=light[1]), **profile.starts,
+                                            "nod": StartPolicy(launch={})})
 
         idle = ("idle_motion", {})
         detect = ("detect_person", {})
@@ -379,13 +442,17 @@ class VoiceTest(TestCase):
                                     (["--camera", "none"], [light, idle, ("voice_session", {}), nod]),
                                     (["--microphone", "none"], [light, idle, detect, nod])]:
             with self.subTest(arguments=arguments), patch("runtime.__main__.LampServer") as server, \
-                    patch("runtime.__main__.Runtime"), patch("builtins.print"), \
+                    patch("runtime.__main__.Runtime") as make_runtime, patch("builtins.print"), \
                     patch.dict("runtime.__main__.PROFILES", test_robot=profile_with_startup), \
                     patch("sys.argv", ["runtime", "--profile", "test_robot", *arguments]), \
                     patch("runtime.__main__.logging"), patch("signal.signal"):
                 runtime = server.return_value.__enter__.return_value.runtime
                 main()
-                self.assertEqual(runtime.run_behavior.call_args_list, [call(*item) for item in expected])
+                runtime.launch.assert_called_once_with()
+                profile = make_runtime.call_args.args[0]
+                self.assertEqual(list(profile.startup_behaviors), expected)
+                if "--no-voice" in arguments:
+                    self.assertEqual(profile.start_policy("voice_session"), StartPolicy())
 
     def test_resampling_is_independent_of_packet_boundaries(self):
         pcm = np.arange(1801, dtype="<i2")

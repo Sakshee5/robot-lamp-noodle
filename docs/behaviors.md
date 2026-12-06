@@ -1,4 +1,25 @@
-# Gesture repertoire
+# Lamp behaviors
+
+Use this reference to look up a behavior’s claims, gesture timing, or soundtrack. For the difference between a behavior, an SDK capability, and a resource, see [How behaviors work](behavior-model.md#four-terms-for-one-greeting).
+
+## Behavior resource inventory
+
+The default lamp profile exposes 24 behaviors across five resources when configured with a camera, microphone, and speaker. Each row groups behaviors with the same resource claims. A read can share the camera with other readers. A write gives one run control of that resource at a time.
+
+| Resources claimed | Behaviors |
+|---|---|
+| `lamp.motion` (write) | `acknowledge`, `curious`, `droop`, `excited`, `idle_motion`, `idle_shift`, `move_joints`, `neutral`, `nod`, `spin`, `stand` |
+| `lamp.led` (write) | `blink`, `pulse`, `set_light` |
+| `lamp.motion`, `lamp.led` (write both) | `greet_person`, `shy` |
+| `lamp.motion`, `lamp.led`, `audio.output` (write all three) | `dance_gangnam`, `dance_stayin_alive`, `dance_uptown_funk` |
+| `camera.rgb` (read) | `capture_frame`, `detect_person` |
+| `audio.input` (write) | `record_audio` |
+| `audio.output` (write) | `speak` |
+| `audio.input`, `audio.output` (write both) | `voice_session` |
+
+The dances require motion and light. They also claim the speaker when configured for soundtrack playback. Voice can lend its speaker to a dance and continue listening on the microphone. `idle_motion` claims the joints only during movement and yields them to foreground work. For the exact claims on a particular robot, inspect `run_behavior.behaviors` in `GET /api/v1/actions`. [Behavior definitions](../runtime/behaviors/catalog.py) · [Lamp profile](../robot_profiles/lamp.py)
+
+## Gesture repertoire
 
 | Name | What the lamp does | Seconds from rest | Outputs |
 |---|---|---:|---|
@@ -33,7 +54,7 @@ curl -sS http://127.0.0.1:8765/api/v1/actions/run_behavior \
 
 All three dances start their visual score from the speaker’s reported playback position. The run owns motion, LED and speaker until the tracks finish. Canceling it stops the speaker and freezes the lamp. With `--speaker none`, the same command previews the motion and LED.
 
-The demo clips live in `robot_profiles/media/` and are excluded from Git. A dance with a configured speaker needs its matching WAV on disk. To reproduce the cuts on another machine, start at the beginning of each linked source MP3.
+The demo clips live in `assets/audio/` and are excluded from Git. A dance with a configured speaker needs its matching WAV on disk. To reproduce the cuts on another machine, start at the beginning of each linked source MP3.
 
 | Excerpt | Output WAV | Cut length (s) | Fade starts (s) | Fade length (s) |
 |---|---|---:|---:|---:|
@@ -44,7 +65,7 @@ The demo clips live in `robot_profiles/media/` and are excluded from Git. A danc
 For example, to prepare the Uptown Funk excerpt from your local copy, run
 
 ```sh
-mkdir -p robot_profiles/media
+mkdir -p assets/audio
 ffmpeg -i uptown-source.mp3 -t 6.30 -af 'afade=t=out:st=6.19:d=0.11' \
-  -ar 44100 -ac 1 -c:a pcm_s16le robot_profiles/media/uptown-funk.wav
+  -ar 44100 -ac 1 -c:a pcm_s16le assets/audio/uptown-funk.wav
 ```

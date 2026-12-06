@@ -1,12 +1,14 @@
 import argparse
 import logging
 import signal
+from dataclasses import replace
 
 from api.server import LampServer
 from api.static_files import URDF_LOADER_DIR
 from hardware_sdk import MediaDevices
 from robot_profiles.lamp import lamp_profile
 from runtime import Runtime
+from runtime.triggers import StartPolicy
 
 PROFILES = {"lamp": lamp_profile}
 
@@ -15,8 +17,7 @@ def main():
     parser = argparse.ArgumentParser(prog="python -m runtime", description="Start a robot runtime and its local HTTP API.")
     parser.add_argument("--profile", required=True, choices=PROFILES)
     parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--no-voice", dest="skip_startup_behaviors", action="append_const",
-                        const="voice_session", default=[], help="Wait for an explicit voice_session.")
+    parser.add_argument("--no-voice", action="store_true", help="Wait for an explicit voice_session.")
     for name in ("camera", "microphone", "speaker"):
         default = getattr(MediaDevices, name)
         parser.add_argument(f"--{name}", default=default, metavar="DEVICE",
@@ -32,12 +33,13 @@ def main():
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         profile = PROFILES[args.profile](hardware=devices)
+        if args.no_voice and "voice_session" in profile.behaviors:
+            policy = StartPolicy(explicit=profile.start_policy("voice_session").explicit)
+            profile = replace(profile, starts={**profile.starts, "voice_session": policy})
         with LampServer(("127.0.0.1", args.port), Runtime(profile)) as server:
             print(f"{args.profile} runtime and API at http://127.0.0.1:{server.server_port}", flush=True)
-            for name, arguments in profile.startup_behaviors:
-                if name in args.skip_startup_behaviors:
-                    continue
-                run = server.runtime.run_behavior(name, arguments)
+            for run in server.runtime.launch():
+                name = run["arguments"]["name"]
                 print(f"{name} run {run['run_id']} [{run['status']}] {run['message']}", flush=True)
             server.serve_forever(poll_interval=0.05)
     except KeyboardInterrupt:

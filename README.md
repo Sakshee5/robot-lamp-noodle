@@ -11,6 +11,8 @@ Noodle is an expressive robot desk lamp you can run in a browser simulator. Ask 
 - **Notice a visitor.** With a webcam connected, Noodle detects when a face appears. Camera frames stay on the host. During a conversation, Noodle can greet the visitor with a turn and a blink.
 - **Show what it’s doing.** The browser’s **Request trace** shows which behaviors ran. **Resources** shows which behavior controls the joints, light, or speaker.
 
+Noodle can watch for a visitor, carry on a conversation, and nod at the same time. Each behavior has its own run, so ending the conversation can leave the camera watching. The robot profile decides which behaviors an encounter can start. [Why behaviors run independently](docs/behavior-model.md#why-behaviors-run-independently)
+
 ## Run the simulator
 
 For the visual simulator, use Python 3.10, Node.js with npm, and a browser with WebGL 2. This mode runs without an OpenAI key, webcam, microphone, or speaker.
@@ -51,8 +53,11 @@ To enable face detection too, omit `--camera none`. The default Linux webcam is 
 
 ## Documentation
 
-- [Gesture repertoire and dances](docs/behaviors.md) lists each gesture, its timing, and how to add optional dance soundtracks.
-- [Runtime guide](docs/runtime-guide.md) covers the HTTP API, Python examples, device selection, and reading the dashboard.
-- [Architecture and repository layout](docs/architecture.md) explains how the simulator works and where to add a behavior or robot profile.
+| I want to… | Read |
+|---|---|
+| Understand behaviors, capabilities, resources, and profiles through one greeting | [How behaviors work](docs/behavior-model.md) |
+| Look up a lamp behavior, its resource claims, or its gesture timing | [Lamp behavior reference](docs/behaviors.md) |
+| Send a command, configure triggers or devices, or inspect a run | [Runtime guide](docs/runtime-guide.md) |
+| Trace a run through the code or add a robot adapter | [Runtime architecture](docs/architecture.md) |
 
 To run the tests from the project root, use `.venv/bin/python -m unittest discover -s tests -v`.

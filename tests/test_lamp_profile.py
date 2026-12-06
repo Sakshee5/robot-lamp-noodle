@@ -2,6 +2,7 @@ import unittest
 from contextlib import contextmanager
 from unittest.mock import Mock, patch
 
+from adapters.media import HardwareAdapter
 from contracts.action_schema import fields
 from hardware_sdk import DeviceCapability, MediaDevices
 from robot_profiles.lamp import lamp_profile
@@ -9,7 +10,9 @@ from robot_sdk import Lamp
 from robot_sdk.capabilities.compositions import LIGHT_EFFECTS, pulse
 from robot_sdk.capabilities.definitions import Composition, Output
 from runtime import Runtime
-from runtime.behaviors import Behavior, SHARED_BEHAVIORS
+from runtime.behaviors import Behavior
+from runtime.behaviors.catalog import BUILTIN_BEHAVIORS, CAMERA, LIGHT, MOTION
+from runtime.resources import Access
 
 
 class LampProfileTest(unittest.TestCase):
@@ -26,7 +29,8 @@ class LampProfileTest(unittest.TestCase):
 
         sensor = (DeviceCapability(name, resource, name, fields({}), Mock(), open_sensor)
                   for name, resource in (("image", "sensor.rgb"), ("depth", "sensor.depth")))
-        runtime = Runtime(lamp_profile(hardware=sensor))
+        repertoire = {"depth": Behavior("depth", requires={"sensor.depth": Access.WRITE})}
+        runtime = Runtime(lamp_profile(hardware=sensor, repertoire=repertoire))
         self.addCleanup(runtime.close)
         self.assertEqual(events, ["open"])
         self.assertEqual(runtime.actions["run_behavior"]["behaviors"]["depth"]["claims"], {"sensor.depth": "write"})
@@ -41,7 +45,8 @@ class LampProfileTest(unittest.TestCase):
 
     def test_both_sdk_bindings_use_the_same_resource_inventory_for_admission(self):
         probe = DeviceCapability("calibrate_joints", "lamp.motion", "Calibrate joints.", fields({}), Mock())
-        profile = lamp_profile(Lamp(lambda: 0), hardware=[probe])
+        repertoire = {**BUILTIN_BEHAVIORS, "calibrate_joints": Behavior("calibrate_joints", requires=MOTION)}
+        profile = lamp_profile(Lamp(lambda: 0), hardware=[probe], repertoire=repertoire)
         self.assertEqual(profile.resources, ("lamp.motion", "lamp.led"))
         runtime = Runtime(profile)
         self.addCleanup(runtime.close)
@@ -54,7 +59,7 @@ class LampProfileTest(unittest.TestCase):
         effect = Composition("glow", {Output.LIGHT: pulse})
         with patch.dict(LIGHT_EFFECTS, glow=effect):
             lamp = Lamp(lambda: 0)
-        profile = lamp_profile(lamp)
+        profile = lamp_profile(lamp, repertoire={"glow": Behavior("glow", requires=LIGHT)})
         runtime = Runtime(profile)
         sdk = lamp.capabilities["glow"]
         exposed = runtime.actions["run_behavior"]["behaviors"]["glow"]
@@ -75,10 +80,11 @@ class LampProfileTest(unittest.TestCase):
 
     def test_reusable_behavior_is_offered_only_on_a_robot_with_its_capability(self):
         devices = self.mock_devices()
-        hello = Behavior("speak", arguments={"text": "Hello!"})
-        with patch.dict(SHARED_BEHAVIORS, peek=Behavior("capture_frame"), hello=hello):
-            equipped = Runtime(lamp_profile(hardware=devices))
-            unequipped = Runtime(lamp_profile(hardware=MediaDevices(camera=None)))
+        hello = Behavior("speak", requires={"audio.output": Access.WRITE}, arguments={"text": "Hello!"})
+        repertoire = {"peek": Behavior("capture_frame", requires=CAMERA), "hello": hello}
+        equipped = Runtime(lamp_profile(hardware=devices, repertoire=repertoire))
+        unequipped = Runtime(lamp_profile(hardware=MediaDevices(camera=None), repertoire=repertoire))
+        self.addCleanup(unequipped.close)
         entries = equipped.actions["run_behavior"]["behaviors"]
         self.assertEqual(entries["peek"]["claims"], {"camera.rgb": "read"})
         self.assertNotIn("peek", unequipped.actions["run_behavior"]["behaviors"])
@@ -91,9 +97,8 @@ class LampProfileTest(unittest.TestCase):
         equipped.close()
 
     def test_invalid_behavior_arguments_fail_during_discovery(self):
-        with patch.dict(SHARED_BEHAVIORS, hello=Behavior("speak", arguments={})), \
-                self.assertRaisesRegex(ValueError, r"run_behavior\.hello.*text"):
-            Runtime(lamp_profile())
+        with self.assertRaisesRegex(ValueError, r"run_behavior\.hello.*text"):
+            Runtime(lamp_profile(repertoire={"hello": Behavior("speak", requires={"audio.output": Access.WRITE}, arguments={})}))
 
     def test_gangnam_sync_uses_speaker_clock_and_cancels_every_output(self):
         now = 10
@@ -174,6 +179,48 @@ class LampProfileTest(unittest.TestCase):
         self.assertEqual(set(camera_only.resources()), {"lamp.motion", "lamp.led", "camera.rgb"})
         self.assertEqual(runtime.profile.behaviors.keys() - camera_only.profile.behaviors.keys(), {"record_audio", "speak", "voice_session"})
 
+    def test_missing_either_audio_endpoint_removes_voice_from_discovery_startup_and_invocation(self):
+        for microphone, speaker in ((None, "default"), ("default", None), (None, None)):
+            with self.subTest(microphone=microphone, speaker=speaker):
+                runtime = Runtime(lamp_profile(hardware=MediaDevices(camera=None, microphone=microphone, speaker=speaker)))
+                self.addCleanup(runtime.close)
+                catalog = runtime.actions["run_behavior"]
+                self.assertNotIn("voice_session", catalog["behaviors"])
+                self.assertNotIn("voice_session", catalog["parameters"]["properties"]["name"]["enum"])
+                self.assertNotIn(("voice_session", {}), runtime.profile.startup_behaviors)
+                with self.assertRaises(ValueError):
+                    runtime.run_behavior("voice_session")
+                self.assertEqual("record_audio" in catalog["behaviors"], microphone is not None)
+                self.assertEqual("speak" in catalog["behaviors"], speaker is not None)
+                dance = catalog["behaviors"]["dance_gangnam"]
+                self.assertEqual(dance["requires"], {"lamp.motion": "write", "lamp.led": "write"})
+                self.assertEqual(dance["borrow"], ["audio.output"] if speaker is not None else [])
+
+    def test_audio_resources_alone_do_not_supply_the_duplex_operation(self):
+        devices = MediaDevices(camera=None)
+        direct = lamp_profile(hardware=tuple(devices))
+        self.assertIn("audio.input", direct.resources)
+        self.assertIn("audio.output", direct.resources)
+        self.assertNotIn("voice_session", direct.behaviors)
+        factory = Mock()
+        streams = HardwareAdapter((), voice_audio=factory)
+        profile = lamp_profile(hardware=streams, repertoire={"voice_session": BUILTIN_BEHAVIORS["voice_session"]})
+        runtime = Runtime(profile)
+        self.addCleanup(runtime.close)
+        self.assertEqual(set(profile.behaviors), {"voice_session"})
+        self.assertEqual(profile.startup_behaviors, (("voice_session", {}),))
+        entry = runtime.actions["run_behavior"]["behaviors"]["voice_session"]
+        self.assertTrue(entry["continuous"])
+        self.assertEqual(entry["handles"], ["face_alert"])
+        factory.assert_not_called()
+        with patch("voice_harness.session.LiveWorker") as worker:
+            run = runtime.run_behavior("voice_session")
+            self.assertEqual(run["claims"], {"audio.input": "write", "audio.output": "write"})
+            factory.assert_called_once_with()
+            tools = worker.call_args.args[1]
+            self.assertEqual(tools.definitions, {})
+            runtime.cancel(run["run_id"])
+
     def test_capture_ownership_results_and_independent_cancellation(self):
         devices = self.mock_devices()
         frame = devices.capture_frame.return_value
@@ -226,8 +273,9 @@ class LampProfileTest(unittest.TestCase):
         scan = DeviceCapability("scan", "lidar.range", "Get ranges.", fields({}),
                                 Mock(return_value=Mock(duration_s=0.25)))
         hardware = [*MediaDevices(camera=None), capture, scan]
-        with patch.dict(SHARED_BEHAVIORS, peek=Behavior("capture_frame")):
-            runtime = Runtime(lamp_profile(hardware=hardware))
+        repertoire = {**BUILTIN_BEHAVIORS, "peek": Behavior("capture_frame", requires=CAMERA),
+                      "scan": Behavior("scan", requires={"lidar.range": Access.WRITE})}
+        runtime = Runtime(lamp_profile(hardware=hardware, repertoire=repertoire))
         self.addCleanup(runtime.close)
         peek = runtime.run_behavior("peek")
         sweep = runtime.run_behavior("scan")
