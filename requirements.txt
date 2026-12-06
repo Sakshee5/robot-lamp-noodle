@@ -1,0 +1,5 @@
+python-statemachine==3.2.2
+numpy>=1.26.4,<2
+opencv-python-headless==4.11.0.86
+sounddevice==0.4.7
+websockets==15.0.1

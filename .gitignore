@@ -1,0 +1,7 @@
+__pycache__/
+node_modules/
+.venv/
+.DS_Store
+/robot_profiles/media/gangnam-hook.wav
+/robot_profiles/media/uptown-funk.wav
+/robot_profiles/media/stayin-alive.wav
