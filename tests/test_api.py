@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import threading
 from time import monotonic, time
 import unittest
@@ -9,19 +10,20 @@ from urllib.parse import urljoin
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree
 
-from api.server import LampServer
+from api.server import RuntimeServer
+from api.viewer_model import ViewerModel
 from hardware_sdk import MediaDevices
 from robot_sdk import Lamp
-from robot_profiles.lamp import lamp_profile
+from robot_profiles.lamp import lamp_profile, lamp_viewer_model
 from runtime import Runtime
 
 
 class ApiTest(unittest.TestCase):
     def test_server_setup_failure_closes_supplied_runtime(self):
         runtime = Mock(spec=Runtime)
-        with patch("api.server.load_joints", side_effect=OSError("missing model")), \
-                self.assertRaisesRegex(OSError, "missing model"):
-            LampServer(("127.0.0.1", 0), runtime)
+        with patch("socket.socket", side_effect=OSError("no socket")), \
+                self.assertRaisesRegex(OSError, "no socket"):
+            RuntimeServer(("127.0.0.1", 0), runtime, lamp_viewer_model())
         runtime.close.assert_called_once_with()
 
     @classmethod
@@ -32,7 +34,7 @@ class ApiTest(unittest.TestCase):
                 patch("hardware_sdk.camera.Camera.open", autospec=True), \
                 patch("hardware_sdk.audio.AudioEndpoint.open", autospec=True):
             profile = lamp_profile(Lamp(lambda: 0.0))
-        cls.server = LampServer(("127.0.0.1", 0), Runtime(profile))
+        cls.server = RuntimeServer(("127.0.0.1", 0), Runtime(profile), lamp_viewer_model())
         cls.url = f"http://127.0.0.1:{cls.server.server_port}"
         cls.thread = threading.Thread(target=cls.server.serve_forever)
         cls.thread.start()
@@ -191,6 +193,35 @@ class ApiTest(unittest.TestCase):
         with self.request(urljoin(model_url, mesh)) as response:
             self.assertGreater(len(response.read()), 0)
 
+    def test_another_server_serves_its_own_view_and_model_files(self):
+        with TemporaryDirectory() as directory:
+            urdf = Path(directory) / "antenna robot.urdf"
+            urdf.write_text('<robot name="antenna"/>')
+            mesh = urdf.parent / "antenna.stl"
+            mesh.write_bytes(b"antenna mesh")
+            model = ViewerModel(urdf, (1, 2, 3), (0, 1, 0), {"tilt": "antenna_joint"})
+            with RuntimeServer(("127.0.0.1", 0), Mock(spec=Runtime), model) as server:
+                thread = threading.Thread(target=server.serve_forever)
+                thread.start()
+                try:
+                    base = f"http://127.0.0.1:{server.server_port}"
+                    with urlopen(base + "/api/v1/model", timeout=3) as response:
+                        manifest = json.load(response)
+                    self.assertEqual(manifest, {"url": "/robot/antenna%20robot.urdf",
+                                                "view": {"position": [1, 2, 3], "target": [0, 1, 0]},
+                                                "joints": {"tilt": "antenna_joint"}})
+                    with urlopen(base + manifest["url"], timeout=3) as response:
+                        self.assertEqual(response.read(), urdf.read_bytes())
+                    with urlopen(base + "/robot/antenna.stl", timeout=3) as response:
+                        self.assertEqual(response.read(), mesh.read_bytes())
+                    with self.assertRaises(HTTPError) as missing:
+                        self.request("/robot/antenna.stl")
+                    self.assertEqual(missing.exception.code, 404)
+                    missing.exception.close()
+                finally:
+                    server.shutdown()
+                    thread.join()
+
     def test_activity_stream_delivers_short_runs_and_replays_on_reconnect(self):
         with self.request("/api/v1/activity") as stream:
             self.assertEqual(stream.headers.get_content_type(), "text/event-stream")
@@ -210,7 +241,7 @@ class ApiTest(unittest.TestCase):
 
     def test_face_alert_streams_and_replays_under_detector_run_with_voice_off(self):
         with patch("hardware_sdk.camera.Camera.latest_frame", side_effect=lambda: (monotonic(), None)), \
-                patch("hardware_sdk.face_detection.FaceClassifier.classify", return_value=(True, True)):
+                patch("perception.face_detection.FaceClassifier.classify", return_value=(True, True)):
             started = time()
             detector = self.action("run_behavior", name="detect_person")
             try:

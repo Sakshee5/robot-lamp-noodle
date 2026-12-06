@@ -9,7 +9,7 @@ from robot_sdk import Lamp
 from robot_sdk.capabilities.compositions import GESTURES, nod, pulse
 from robot_sdk.capabilities.definitions import Composition, Output
 from runtime import Runtime
-from runtime.behaviors import Behavior
+from runtime.behaviors.definition import Behavior
 from runtime.behaviors.catalog import MOTION_AND_LIGHT
 from runtime.resources import Access, ResourceBoard
 

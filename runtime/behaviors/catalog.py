@@ -1,7 +1,7 @@
 """Built-in behavior contracts. Body roles are mapped to physical resources by each robot."""
 
 from contracts.resource_names import AUDIO_INPUT, AUDIO_OUTPUT, BODY_LIGHT, BODY_MOTION, CAMERA_RGB
-from . import Behavior
+from .definition import Behavior
 from .idle_motion import IdleMotion
 from ..resources import Access
 

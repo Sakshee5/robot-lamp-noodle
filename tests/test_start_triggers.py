@@ -4,7 +4,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from hardware_sdk import MediaDevices
-from hardware_sdk.face_detection import FaceDetector
+from perception.face_detection import FaceDetector
 from robot_profiles.lamp import lamp_profile
 from robot_sdk import Lamp
 from runtime import Runtime

@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import ContextManager
 
 from contracts.action_schema import check_schema, fields, name_selector, validate
-from .behaviors import Behavior
+from .behaviors.definition import Behavior
 from .bindings import Binding
 from .triggers import StartPolicy, policy_for
 

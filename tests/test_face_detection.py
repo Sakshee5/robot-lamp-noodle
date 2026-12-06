@@ -6,7 +6,7 @@ from unittest.mock import patch
 import numpy as np
 
 from hardware_sdk import MediaDevices
-from hardware_sdk.face_detection import Encounter, FaceClassifier, FaceDetector
+from perception.face_detection import Encounter, FaceClassifier, FaceDetector
 from robot_profiles.lamp import lamp_profile
 from runtime import Runtime
 

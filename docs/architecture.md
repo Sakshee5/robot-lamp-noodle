@@ -1,6 +1,6 @@
 # Lamp runtime architecture
 
-`.venv/bin/python -m runtime --profile lamp` starts one Python process. The launcher selects the lamp profile, constructs the runtime, and passes it to the loopback HTTP server. The browser renders the simulated body. The camera, microphone, and speaker belong to the runtime host. [Launcher](../runtime/__main__.py) · [Lamp profile](../robot_profiles/lamp.py) · [HTTP server](../api/server.py)
+`.venv/bin/python -m runtime --profile lamp` starts one Python process. The launcher selects the lamp profile and passes its runtime and viewer model to the loopback HTTP server. The server uses that model for the viewer’s camera settings, joint names, URDF, and mesh directory. The browser renders the simulated body. The camera, microphone, and speaker belong to the runtime host. [Launcher](../runtime/__main__.py) · [Lamp profile](../robot_profiles/lamp.py) · [HTTP server](../api/server.py)
 
 The greeting walkthrough explains the vocabulary and design rationale used below. [How behaviors work](behavior-model.md)
 
@@ -15,7 +15,7 @@ flowchart LR
         run -->|Start, poll, cancel| binding[Capability binding]
         binding --> body[Lamp SDK motion and LED timelines]
         binding --> media[Hardware SDK device sessions]
-        media -->|Timestamped camera frames| detector[Face detector]
+        media -->|Timestamped camera frames| detector[Perception face detector]
         detector -->|face_alert| controller
         controller -->|Observation| voice
         binding --> voice[Voice conversation]
@@ -37,7 +37,7 @@ flowchart LR
 
 ## Capabilities, resources, and behaviors
 
-Each entry in `RobotProfile.behaviors` names a capability and a run statechart. During profile construction, the adapter maps portable resource roles such as `body.motion` to physical resources such as `lamp.motion`. The runtime resolves the behavior against the binding that supplies its SDK callbacks. Most entries use the shared `Run` chart. Idle motion specializes it to acquire and yield the joints between movements. [Behavior definitions](../runtime/behaviors/catalog.py) · [Lamp adapter](../adapters/lamp.py) · [Idle motion](../runtime/behaviors/idle_motion.py)
+Each entry in `RobotProfile.behaviors` names a capability and a run statechart. During profile construction, the adapter maps portable resource roles such as `body.motion` to physical resources such as `lamp.motion`. The runtime resolves the behavior against the binding that supplies its SDK callbacks. Most entries use the shared `Run` chart. Idle motion specializes it to acquire and yield the joints between movements. [Behavior catalog](../runtime/behaviors/catalog.py) · [Definition and selection](../runtime/behaviors/definition.py) · [Lamp adapter](../adapters/lamp.py) · [Idle motion](../runtime/behaviors/idle_motion.py)
 
 The profile exposes a behavior only when its operation is bound, its concrete resources exist, and the binding implements the declared access, event and handoff requirements. HTTP discovery, invocation, voice tool selection and startup all use that selection. In the action catalog, `requires` shows the minimum resources mapped to this robot, and `claims` shows the resources the configured implementation actually uses. A visual dance can also borrow a configured speaker. The resource board checks current ownership when each run starts.
 
@@ -88,11 +88,11 @@ All three cycles share the same run ID and claim. A concurrent pulse or blink ow
 
 ## How a musical dance runs
 
-With a speaker configured, the profile binds each of the three musical dances to a local WAV via the SDK's internal `play_clip` capability. Clients select a dance by name. The runtime admits motion, LED, and speaker claims together. The speaker callback reports when the first samples become audible, and the binding anchors the visual score to that time. The run releases all three claims when both playback and the visual tracks finish. A missing clip fails the run. Omitting the speaker gives the same dance a motion-and-LED binding. [Clip selection](../robot_profiles/lamp.py) · [Soundtrack binding](../runtime/behaviors/soundtrack.py) · [Clip preparation](behaviors.md#try-the-musical-dances)
+With a speaker configured, the profile binds each of the three musical dances to a local WAV via the SDK's internal `play_clip` capability. Clients select a dance by name. The runtime admits motion, LED, and speaker claims together. The speaker callback reports when the first samples become audible, and the binding anchors the visual score to that time. The run releases all three claims when both playback and the visual tracks finish. A missing clip fails the run. Omitting the speaker gives the same dance a motion-and-LED binding. [Clip selection](../robot_profiles/lamp.py) · [Soundtrack binding](../runtime/bindings/soundtrack.py) · [Clip preparation](behaviors.md#try-the-musical-dances)
 
 ## How a face alert reaches the trace and voice
 
-With a configured webcam, `detect_person` runs as a separately cancelable action. Its worker samples the camera's timestamped frame roughly five times per second. A sustained frontal detection latches the encounter. Profile detections can keep it latched when someone turns aside. Fresh empty samples re-arm it, and gaps in the stream reset the dwell and absence timers. [Detector and encounter timing](../hardware_sdk/face_detection.py)
+The behavior catalog declares `detect_person` as a continuous camera reader that emits `face_alert`. The media binding starts and cancels the perception worker and exposes its queued timestamps to the runtime under that event name. The worker samples the camera's timestamped frame roughly five times per second. A sustained frontal detection latches the encounter. Profile detections can keep it latched when someone turns aside. Fresh empty samples re-arm it, and gaps in the stream reset the dwell and absence timers. [Behavior declaration](../runtime/behaviors/catalog.py) · [Detector binding](../adapters/media.py) · [Detector and encounter timing](../perception/face_detection.py)
 
 On refresh the controller drains the detector's pending observations once. It records each `face_alert` under the emitting run ID with the frame's observation time, then delivers it to active handlers. If the profile enables a `face_alert` start for an inactive behavior, the runtime admits it with the configured arguments and delivers the triggering observation to its handler. The activity stream retains the latest 256 events across runs. The viewer orders run cards by latest activity and shows the detector's latest retained alert time even when its card is collapsed. [Controller](../runtime/controller.py) · [Activity history](../runtime/activity.py) · [Request trace](../sim/viewer/activity.js)
 
@@ -118,7 +118,7 @@ The WebSocket worker moves PCM and GPT-Live messages. Completed tool calls enter
    ```
 
    This requires the adapter to bind a `nod` operation that writes the antenna. Two roles that map to the same physical resource share one ownership record.
-3. Pass the selected behaviors, bindings, resources, clock and snapshot function to `RobotProfile`. Select [launch, event, scheduled and explicit starts](runtime-guide.md#configuring-behavior-starts) from the supported repertoire. `Runtime(profile)` validates the catalog and controls admission. For the lamp, pass a `repertoire` mapping to `lamp_profile` to choose a subset or add a custom behavior. A new CLI profile also needs an entry in the launcher's `PROFILES` mapping.
+3. Pass the selected behaviors, bindings, resources, clock and snapshot function to `RobotProfile`. Select [launch, event, scheduled and explicit starts](runtime-guide.md#configuring-behavior-starts) from the supported repertoire. `Runtime(profile)` validates the catalog and controls admission. For the lamp, pass a `repertoire` mapping to `lamp_profile` to choose a subset or add a custom behavior. For the CLI, register the profile factory and its viewer model factory together in the launcher's `PROFILES` mapping. The viewer model supplies the path to the URDF, camera position and target, and a joint-name mapping. The server mounts the URDF’s directory at `/robot/` so relative mesh URLs resolve.
 
 [Profile contract](../runtime/profile.py) · [Lamp profile](../robot_profiles/lamp.py) · [Second SDK binding example](../tests/test_runtime_profile.py)
 
@@ -140,7 +140,8 @@ Start with the [lamp profile](../robot_profiles/lamp.py) to see what runs on thi
 | [`robot_sdk/models/lamp/`](../robot_sdk/models/lamp/) | Supplied URDF, lampshade mesh, and reference image |
 | `contracts/` | Action argument schemas and resource names shared by the SDKs and runtime |
 | `robot_sdk/` | Primitive and composed lamp capabilities, URDF-derived limits, and motion and light timelines |
-| `hardware_sdk/` | Host webcam capture and face detection, microphone recording, and speaker output |
+| `hardware_sdk/` | Host webcam capture, microphone recording, and speaker output |
+| [`perception/`](../perception/) | Face classification and encounter timing from timestamped frames |
 | `runtime/` | Robot-independent behavior statecharts, admission, and run ownership |
 | [`voice_harness/`](../voice_harness/) | Conversation statechart, GPT-Live transport, and lamp tool dispatch |
 | [`adapters/`](../adapters/) | Translate native SDK operations, resources and streams into runtime bindings |

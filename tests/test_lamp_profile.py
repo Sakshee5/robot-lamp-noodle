@@ -10,7 +10,7 @@ from robot_sdk import Lamp
 from robot_sdk.capabilities.compositions import LIGHT_EFFECTS, pulse
 from robot_sdk.capabilities.definitions import Composition, Output
 from runtime import Runtime
-from runtime.behaviors import Behavior
+from runtime.behaviors.definition import Behavior
 from runtime.behaviors.catalog import BUILTIN_BEHAVIORS, CAMERA, LIGHT, MOTION
 from runtime.resources import Access
 

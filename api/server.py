@@ -5,23 +5,21 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
 
 from runtime import Runtime
-from robot_profiles.lamp import lamp_profile
-from robot_sdk.lamp_model import LAMP_URDF, VIEW_POSITION, VIEW_TARGET, load_joints
-from .static_files import resolve_static_file
+from .static_files import resolve_static_file, viewer_mounts
+from .viewer_model import ViewerModel
 
 API_PREFIX = "/api/v1"
 
 
-class LampServer(ThreadingHTTPServer):
+class RuntimeServer(ThreadingHTTPServer):
     """Own the supplied runtime for the lifetime of the HTTP server."""
 
-    def __init__(self, address, runtime=None):
-        self.runtime = runtime if runtime is not None else Runtime(lamp_profile())
+    def __init__(self, address, runtime: Runtime, viewer_model: ViewerModel):
+        self.runtime = runtime
         try:
-            self.model = {"url": f"/robot/{LAMP_URDF.name}",
-                          "view": {"position": VIEW_POSITION, "target": VIEW_TARGET}, "joints": {
-                key: joint.urdf_name for key, joint in load_joints().items()}}
-            super().__init__(address, LampRequestHandler)
+            self.model = viewer_model.manifest()
+            self.mounts = viewer_mounts(viewer_model.urdf.parent)
+            super().__init__(address, RuntimeRequestHandler)
         except BaseException:
             self.runtime.close()
             raise
@@ -37,7 +35,7 @@ class LampServer(ThreadingHTTPServer):
             super().server_close()
 
 
-class LampRequestHandler(BaseHTTPRequestHandler):
+class RuntimeRequestHandler(BaseHTTPRequestHandler):
     def json(self, code, data):
         body = json.dumps(data, allow_nan=False).encode()
         self.send_response(code)
@@ -67,7 +65,7 @@ class LampRequestHandler(BaseHTTPRequestHandler):
             return self.events()
         if path == f"{API_PREFIX}/activity":
             return self.activity()
-        file = resolve_static_file(path)
+        file = resolve_static_file(path, self.server.mounts)
         if file is not None:
             data = file.read_bytes()
             self.send_response(200)

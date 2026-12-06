@@ -3,14 +3,14 @@ import logging
 import signal
 from dataclasses import replace
 
-from api.server import LampServer
+from api.server import RuntimeServer
 from api.static_files import URDF_LOADER_DIR
 from hardware_sdk import MediaDevices
-from robot_profiles.lamp import lamp_profile
+from robot_profiles.lamp import lamp_profile, lamp_viewer_model
 from runtime import Runtime
 from runtime.triggers import StartPolicy
 
-PROFILES = {"lamp": lamp_profile}
+PROFILES = {"lamp": (lamp_profile, lamp_viewer_model)}
 
 
 def main():
@@ -32,11 +32,13 @@ def main():
     logging.getLogger("voice_harness.live").setLevel(logging.INFO)
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
-        profile = PROFILES[args.profile](hardware=devices)
+        make_profile, make_viewer_model = PROFILES[args.profile]
+        profile = make_profile(hardware=devices)
+        viewer_model = make_viewer_model()
         if args.no_voice and "voice_session" in profile.behaviors:
             policy = StartPolicy(explicit=profile.start_policy("voice_session").explicit)
             profile = replace(profile, starts={**profile.starts, "voice_session": policy})
-        with LampServer(("127.0.0.1", args.port), Runtime(profile)) as server:
+        with RuntimeServer(("127.0.0.1", args.port), Runtime(profile), viewer_model) as server:
             print(f"{args.profile} runtime and API at http://127.0.0.1:{server.server_port}", flush=True)
             for run in server.runtime.launch():
                 name = run["arguments"]["name"]

@@ -1,4 +1,4 @@
-"""Sample the shared webcam and report the beginning of a frontal-face encounter."""
+"""Detect frontal-face encounters in timestamped camera frames."""
 
 from collections import deque
 from pathlib import Path

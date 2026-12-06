@@ -4,12 +4,14 @@ from pathlib import Path
 
 from adapters.lamp import body_resource_map, lamp_bindings
 from adapters.media import HardwareAdapter, bind_device_capability, detection_binding
+from api.viewer_model import ViewerModel
 from hardware_sdk import MediaDevices
 from hardware_sdk.capability import device_sessions
 from robot_sdk import Lamp
-from runtime.behaviors import supported_behaviors
+from robot_sdk.lamp_model import LAMP_URDF, VIEW_POSITION, VIEW_TARGET, load_joints
 from runtime.behaviors.catalog import BUILTIN_BEHAVIORS
-from runtime.behaviors.soundtrack import with_soundtrack
+from runtime.behaviors.definition import supported_behaviors
+from runtime.bindings.soundtrack import with_soundtrack
 from runtime.profile import RobotProfile, behavior_parameters
 from runtime.triggers import StartPolicy, policy_for
 from voice_harness.session import voice_binding
@@ -27,6 +29,11 @@ DANCE_CLIPS = {
     "dance_uptown_funk": AUDIO_DIR / "uptown-funk.wav",
     "dance_stayin_alive": AUDIO_DIR / "stayin-alive.wav",
 }
+
+
+def lamp_viewer_model():
+    return ViewerModel(urdf=LAMP_URDF, position=VIEW_POSITION, target=VIEW_TARGET,
+                       joints={name: joint.urdf_name for name, joint in load_joints().items()})
 
 
 def lamp_profile(lamp=None, *, hardware=_DEFAULT_HARDWARE, repertoire=BUILTIN_BEHAVIORS, starts=None):

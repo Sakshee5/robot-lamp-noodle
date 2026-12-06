@@ -5,7 +5,7 @@ from unittest.mock import Mock
 from contracts.action_schema import fields
 from contracts.resource_names import BODY_MOTION
 from runtime import Runtime
-from runtime.behaviors import Behavior, supported_behaviors
+from runtime.behaviors.definition import Behavior, supported_behaviors
 from runtime.behaviors.catalog import BUILTIN_BEHAVIORS
 from runtime.bindings import Binding
 from runtime.profile import RobotProfile

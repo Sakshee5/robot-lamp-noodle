@@ -1,1 +1,1 @@
-"""Local HTTP API for the lamp runtime and simulator viewer."""
+"""Local HTTP API for the behavior runtime and simulator viewer."""

@@ -13,7 +13,7 @@ import numpy as np
 
 from hardware_sdk import MediaDevices
 from hardware_sdk.duplex import Resampler
-from hardware_sdk.face_detection import FaceDetector
+from perception.face_detection import FaceDetector
 from robot_profiles.lamp import lamp_profile
 from robot_sdk import Lamp
 from runtime import Runtime
@@ -157,7 +157,7 @@ class VoiceTest(TestCase):
             return True, frame
         camera.retrieve.side_effect = retrieve
         with patch("hardware_sdk.camera.cv2.VideoCapture", return_value=camera) as open_camera, \
-                patch("hardware_sdk.face_detection.FaceClassifier.classify", return_value=(True, True)), \
+                patch("perception.face_detection.FaceClassifier.classify", return_value=(True, True)), \
                 patch.object(FaceDetector, "sample_interval_s", .01):
             open_camera.waitAny.return_value = (True, [0])
             self.runtime = Runtime(lamp_profile(Lamp(lambda: self.now), hardware=devices))
@@ -441,13 +441,15 @@ class VoiceTest(TestCase):
                                     (["--no-voice"], [light, idle, detect, nod]),
                                     (["--camera", "none"], [light, idle, ("voice_session", {}), nod]),
                                     (["--microphone", "none"], [light, idle, detect, nod])]:
-            with self.subTest(arguments=arguments), patch("runtime.__main__.LampServer") as server, \
+            with self.subTest(arguments=arguments), patch("runtime.__main__.RuntimeServer") as server, \
                     patch("runtime.__main__.Runtime") as make_runtime, patch("builtins.print"), \
-                    patch.dict("runtime.__main__.PROFILES", test_robot=profile_with_startup), \
+                    patch.dict("runtime.__main__.PROFILES", test_robot=(profile_with_startup, lambda: model)), \
                     patch("sys.argv", ["runtime", "--profile", "test_robot", *arguments]), \
                     patch("runtime.__main__.logging"), patch("signal.signal"):
+                model = object()
                 runtime = server.return_value.__enter__.return_value.runtime
                 main()
+                server.assert_called_once_with(("127.0.0.1", 8765), make_runtime.return_value, model)
                 runtime.launch.assert_called_once_with()
                 profile = make_runtime.call_args.args[0]
                 self.assertEqual(list(profile.startup_behaviors), expected)

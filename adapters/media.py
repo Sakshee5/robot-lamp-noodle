@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from contracts.action_schema import fields
 from contracts.resource_names import AUDIO_INPUT, AUDIO_OUTPUT, CAMERA_RGB
 from hardware_sdk import DeviceCapability, MediaDevices
-from hardware_sdk.face_detection import FaceDetector
+from perception.face_detection import FaceDetector
 from runtime.bindings import Binding
 from runtime.resources import Access
 
