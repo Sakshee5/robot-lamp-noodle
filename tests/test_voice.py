@@ -106,6 +106,7 @@ class VoiceTest(TestCase):
         self.assertEqual(run["status"], "RUNNING", run)
         start = self.event("session.start")["session"]
         self.assertEqual(start["model"], "gpt-live-1")
+        self.assertIn("You are Noodle", start["instructions"])
         self.assertEqual(start["audio"]["format"], {"type": "audio/pcm", "rate": 24000})
         tools = start["delegation"]["responses"]["tools"]
         self.assertEqual([tool["name"] for tool in tools], ["run_behavior"])

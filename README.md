@@ -1,4 +1,4 @@
-# Lamp simulator
+# Noodle lamp simulator
 
 Start one lamp runtime, send it JSON actions, and watch its simulated joints and light in a browser. The runtime also controls the webcam, microphone, and speaker on its host. A viewer joining midway through a gesture receives the current pose and light.
 
@@ -13,11 +13,11 @@ npm --prefix sim ci
 .venv/bin/python -m runtime --profile lamp
 ```
 
-With a microphone and speaker configured, this command starts Pip, the lamp’s GPT-Live voice session. It streams host microphone audio to OpenAI using the shell’s exported `OPENAI_API_KEY`. Wait for `GPT-Live connected`, then try “Nod your head” or “Do the Gangnam dance.” Use `--no-voice` to start the API with voice idle.
+With a microphone and speaker configured, this command starts Noodle’s GPT-Live voice session. It streams host microphone audio to OpenAI using the shell’s exported `OPENAI_API_KEY`. Wait for `GPT-Live connected`, then ask “What’s your name?” or try “Nod your head.” Use `--no-voice` to start the API with voice idle.
 
 Open [the simulator](http://127.0.0.1:8765). Dependencies and robot assets are served locally. The server binds to loopback. Use `.venv/bin/python -m runtime --profile lamp --port 8766` to choose another port.
 
-In **Request trace**, look for **detect_person**. Each new encounter brings that run to the top with **Face detected at** and the local time. Expand it to see each retained `camera.rgb · face_alert` entry. This works with `--no-voice` and when Pip keeps listening. A spoken or gestured reply is optional.
+In **Request trace**, look for **detect_person**. Each new encounter brings that run to the top with **Face detected at** and the local time. Expand it to see each retained `camera.rgb · face_alert` entry. This works with `--no-voice` and when Noodle keeps listening. A spoken or gestured reply is optional.
 
 **Resources** shows which runs own each endpoint. Expand a dance in **Request trace** to follow the GPT-Live tool call, speaker loan, and outcome. Reconnecting restores the latest 256 activity events across all runs. The trace contains run metadata and camera observation times. Camera frames, audio and transcripts stay out of the activity stream.
 
@@ -63,7 +63,7 @@ Every behavior starts through `POST /api/v1/actions/run_behavior`. Supply its `n
 
 ## Voice and speaker ownership
 
-With a webcam configured, the CLI also starts `detect_person`. Look toward the camera for about half a second. The detector emits one `face_alert` for the encounter. An active voice session can use the fresh observation, current motion, light effect and speaker availability to decide whether to say hello, gesture, or keep listening. When greeting someone, Pip can call `run_behavior` with `{"name":"greet_person"}` while speaking. The same gesture is available as `lamp.execute("greet_person", {})` in the SDK. Camera frames stay on the host.
+With a webcam configured, the CLI also starts `detect_person`. Look toward the camera for about half a second. The detector emits one `face_alert` for the encounter. An active voice session can use the fresh observation, current motion, light effect and speaker availability to decide whether to say hello, gesture, or keep listening. When greeting someone, Noodle can call `run_behavior` with `{"name":"greet_person"}` while speaking. The same gesture is available as `lamp.execute("greet_person", {})` in the SDK. Camera frames stay on the host.
 
 Detection treats the whole camera view as one encounter. It re-arms after three seconds of fresh samples with no detected frontal or profile face, and applies a 30-second cooldown between alerts. An encounter that starts during cooldown stays suppressed until the next departure. Detection runs independently of voice, so canceling the detector leaves the conversation running. To restart detection, POST `{"name":"detect_person"}` to `/api/v1/actions/run_behavior`. Use `--camera none` to start without camera behaviors.
 
