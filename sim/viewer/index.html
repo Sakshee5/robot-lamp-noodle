@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#222c32">
+  <link rel="icon" href="data:,">
+  <title>Lamp simulator</title>
+  <link rel="stylesheet" href="/sim/style.css">
+  <script type="importmap">
+    {"imports":{"three":"/vendor/three/build/three.module.js","three/":"/vendor/three/"}}
+  </script>
+</head>
+<body>
+  <main>
+    <section class="stage" aria-labelledby="stage-title">
+      <canvas aria-label="Live 3D view of the lamp"></canvas>
+      <header><h1 id="stage-title">Lamp simulator</h1><span id="connection" class="status" role="status">Connecting</span></header>
+      <footer><span id="motion">Loading model</span><span id="light"></span></footer>
+    </section>
+    <aside aria-label="Runtime dashboard">
+      <div class="panel-heading"><h2>Resources</h2><span id="activity-status" class="status" role="status">Connecting</span></div>
+      <dl id="resources"></dl>
+      <section class="trace-section" aria-labelledby="trace-title">
+        <div class="panel-heading"><h2 id="trace-title">Request trace</h2></div>
+        <p id="trace-empty">Waiting for runtime activity…</p>
+        <div id="traces"></div>
+      </section>
+    </aside>
+  </main>
+  <script type="module" src="/sim/activity.js"></script>
+  <script type="module" src="/sim/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,323 @@
+import json
+from pathlib import Path
+import threading
+from time import monotonic, time
+import unittest
+from unittest.mock import Mock, patch
+from urllib.error import HTTPError
+from urllib.parse import urljoin
+from urllib.request import Request, urlopen
+from xml.etree import ElementTree
+
+from api.server import LampServer
+from hardware_sdk import MediaDevices
+from robot_sdk import Lamp
+from robot_profiles.lamp import lamp_profile
+from runtime import Runtime
+
+
+class ApiTest(unittest.TestCase):
+    def test_server_setup_failure_closes_supplied_runtime(self):
+        runtime = Mock(spec=Runtime)
+        with patch("api.server.load_joints", side_effect=OSError("missing model")), \
+                self.assertRaisesRegex(OSError, "missing model"):
+            LampServer(("127.0.0.1", 0), runtime)
+        runtime.close.assert_called_once_with()
+
+    @classmethod
+    def setUpClass(cls):
+        # Keep sub-second gestures active regardless of HTTP test scheduling.
+        with patch.object(MediaDevices, "play_clip") as cls.play_clip, \
+                patch.object(MediaDevices, "capture_frame") as cls.capture_frame, \
+                patch("hardware_sdk.camera.Camera.open", autospec=True), \
+                patch("hardware_sdk.audio.AudioEndpoint.open", autospec=True):
+            profile = lamp_profile(Lamp(lambda: 0.0))
+        cls.server = LampServer(("127.0.0.1", 0), Runtime(profile))
+        cls.url = f"http://127.0.0.1:{cls.server.server_port}"
+        cls.thread = threading.Thread(target=cls.server.serve_forever)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.thread.join()
+        cls.server.server_close()
+
+    def request(self, path, data=None, media="application/json"):
+        return urlopen(Request(self.url + path, data=data, headers={"Content-Type": media}), timeout=3)
+
+    def action(self, action, **arguments):
+        with self.request("/api/v1/actions/" + action, json.dumps(arguments).encode()) as response:
+            return json.load(response)
+
+    def test_acknowledge_is_discoverable_and_can_run_alongside_blink(self):
+        self.addCleanup(self.action, "stop")
+        with self.request("/api/v1/actions") as response:
+            behavior = next(tool for tool in json.load(response) if tool["name"] == "run_behavior")
+        self.assertIn("acknowledge", behavior["parameters"]["properties"]["name"]["enum"])
+        self.assertEqual(behavior["behaviors"]["acknowledge"]["claims"], {"lamp.motion": "write"})
+        blink = self.action("run_behavior", name="blink", arguments={"cycles": 1})
+        nods = self.action("run_behavior", name="acknowledge")
+        self.assertAlmostEqual(nods["duration_s"], 2.85)
+        with self.request("/api/v1/resources") as response:
+            self.assertEqual(json.load(response), {"lamp.motion": {nods["run_id"]: "write"},
+                                                  "lamp.led": {blink["run_id"]: "write"},
+                                                  "camera.rgb": {}, "audio.input": {}, "audio.output": {}})
+
+    def test_nod_and_pulse_then_conflict_cancel_and_retry(self):
+        self.addCleanup(self.action, "stop")
+        nod = self.action("run_behavior", name="nod")
+        pulse = self.action("run_behavior", name="pulse", arguments={"cycles": 1})
+        self.assertEqual((nod["status"], pulse["status"]), ("RUNNING", "RUNNING"))
+        with self.assertRaises(HTTPError) as raised:
+            self.action("run_behavior", name="curious")
+        with raised.exception as response:
+            self.assertEqual(response.code, 409)
+            failed = json.load(response)
+        self.assertEqual(failed["status"], "FAILED")
+        self.assertEqual(failed["error"], {"code": "RESOURCE_BUSY", "owners": {"lamp.motion": [nod["run_id"]]}})
+        with self.request("/api/v1/runs/" + failed["run_id"]) as response:
+            self.assertEqual(json.load(response), failed)
+        canceled = self.action("cancel_run", run_id=nod["run_id"])
+        self.assertEqual(canceled["status"], "CANCELED")
+        gesture = self.action("run_behavior", name="curious")
+        with self.request("/api/v1/resources") as response:
+            self.assertEqual(json.load(response), {"lamp.motion": {gesture["run_id"]: "write"},
+                                                  "lamp.led": {pulse["run_id"]: "write"},
+                                                  "camera.rgb": {}, "audio.input": {}, "audio.output": {}})
+        with self.request("/api/v1/state") as response:
+            state = json.load(response)
+            self.assertEqual((state["motion"], state["light_effect"]), ("curious", "pulse"))
+        self.assertEqual(self.action("stop")["status"], "SUCCESS")
+        for run in (gesture, pulse):
+            with self.request("/api/v1/runs/" + run["run_id"]) as response:
+                self.assertEqual(json.load(response)["status"], "CANCELED")
+
+    def test_neutral_is_discoverable_and_respects_motion_ownership(self):
+        self.addCleanup(self.action, "stop")
+        with self.request("/api/v1/actions") as response:
+            behavior = next(tool for tool in json.load(response) if tool["name"] == "run_behavior")
+        self.assertEqual(behavior["behaviors"]["neutral"]["claims"], {"lamp.motion": "write"})
+        nod = self.action("run_behavior", name="nod")
+        with self.assertRaises(HTTPError) as raised:
+            self.action("run_behavior", name="neutral")
+        with raised.exception as response:
+            self.assertEqual(response.code, 409)
+        self.action("cancel_run", run_id=nod["run_id"])
+        self.action("run_behavior", name="pulse", arguments={"cycles": 1})
+        # The fixed clock kept the nod at its starting pose.
+        run = self.action("run_behavior", name="neutral")
+        self.assertEqual((run["status"], run["duration_s"]), ("SUCCESS", 0))
+        with self.request("/api/v1/state") as response:
+            state = json.load(response)
+        self.assertTrue(state["is_neutral"])
+        self.assertEqual(state["light_effect"], "pulse")
+
+    def test_dances_select_their_clip_and_own_motion_led_and_speaker(self):
+        self.addCleanup(self.action, "stop")
+        with self.request("/api/v1/actions") as response:
+            group = next(entry for entry in json.load(response) if entry["name"] == "run_behavior")
+        claims = {"lamp.motion": "write", "lamp.led": "write", "audio.output": "write"}
+        for name, filename in (("dance_gangnam", "gangnam-hook.wav"),
+                               ("dance_uptown_funk", "uptown-funk.wav"),
+                               ("dance_stayin_alive", "stayin-alive.wav")):
+            with self.subTest(name=name):
+                self.play_clip.reset_mock()
+                self.assertEqual(group["behaviors"][name]["claims"], claims)
+                operation = self.play_clip.return_value
+                operation.playback_elapsed_s = 0
+                operation.duration_s = 1
+                run = self.action("run_behavior", name=name)
+                self.assertEqual((run["status"], run["claims"]), ("RUNNING", claims))
+                with self.assertRaises(HTTPError) as refused:
+                    self.action("run_behavior", name="speak", arguments={"text": "hello"})
+                with refused.exception as response:
+                    self.assertEqual(json.load(response)["error"]["owners"], {"audio.output": [run["run_id"]]})
+                self.action("cancel_run", run_id=run["run_id"])
+                operation.cancel.assert_called_once()
+                self.assertEqual(Path(self.play_clip.call_args.kwargs["path"]).name, filename)
+
+    def test_frame_capture_is_discoverable_and_returns_media_on_its_run(self):
+        with self.request("/api/v1/actions") as response:
+            actions = {entry["name"]: entry for entry in json.load(response)}
+        self.assertEqual(actions["run_behavior"]["behaviors"]["capture_frame"]["claims"], {"camera.rgb": "read"})
+        launch = self.capture_frame
+        launch.reset_mock()
+        operation = launch.return_value
+        operation.duration_s = None
+        operation.active.return_value = True
+        operation.result = {"mime_type": "image/png", "data_base64": "AQ=="}
+        capture = self.action("run_behavior", name="capture_frame")
+        self.assertEqual(capture["status"], "RUNNING")
+        with self.assertRaises(HTTPError) as denied:
+            self.action("run_behavior", name="capture_frame")
+        with denied.exception as response:
+            self.assertEqual(response.code, 409)
+        launch.assert_called_once()
+        operation.active.return_value = False
+        with self.request("/api/v1/runs/" + capture["run_id"]) as response:
+            finished = json.load(response)
+        self.assertEqual(finished["status"], "SUCCESS")
+        self.assertEqual(finished["result"], operation.result)
+
+    def test_runtime_repetitions_and_single_led_effects_through_http(self):
+        self.addCleanup(self.action, "stop")
+        for name in ("blink", "pulse", "spin", "curious"):
+            with self.subTest(name=name):
+                run = self.action("run_behavior", name=name)
+                single = Lamp(lambda: 0).execute(name, {})["duration_s"]
+                self.assertAlmostEqual(run["duration_s"], single * (3 if name in ("blink", "pulse") else 1))
+                self.action("cancel_run", run_id=run["run_id"])
+                if name in ("blink", "pulse"):
+                    effect = self.action("run_behavior", name=name, arguments={"cycles": 1})
+                    self.assertAlmostEqual(effect["duration_s"], single)
+                    self.action("cancel_run", run_id=effect["run_id"])
+
+    def test_viewer_and_model_mesh_resolve_through_public_urls(self):
+        with self.request("/") as response:
+            self.assertEqual(response.headers.get_content_type(), "text/html")
+            page = response.read()
+            self.assertIn(b"/sim/main.js", page)
+            self.assertIn(b"/sim/activity.js", page)
+        with self.request("/sim/activity.js") as response:
+            self.assertIn(b"/api/v1/activity", response.read())
+        with self.request("/sim/main.js") as response:
+            self.assertIn(b"./scene.js", response.read())
+        with self.request("/api/v1/model") as response:
+            model_url = json.load(response)["url"]
+        with self.request(model_url) as response:
+            mesh = ElementTree.parse(response).find(".//mesh").attrib["filename"]
+        with self.request(urljoin(model_url, mesh)) as response:
+            self.assertGreater(len(response.read()), 0)
+
+    def test_activity_stream_delivers_short_runs_and_replays_on_reconnect(self):
+        with self.request("/api/v1/activity") as stream:
+            self.assertEqual(stream.headers.get_content_type(), "text/event-stream")
+            initial = json.loads(stream.readline().removeprefix(b"data: "))
+            self.assertTrue(initial["reset"])
+            stream.readline()
+            light = self.action("run_behavior", name="set_light", arguments={"brightness": 0.7})
+            update = json.loads(stream.readline().removeprefix(b"data: "))
+        self.assertFalse(update["reset"])
+        self.assertEqual([event["kind"] for event in update["events"]], ["requested", "admitted", "success"])
+        self.assertTrue(all(event["run_id"] == light["run_id"] for event in update["events"]))
+        self.assertEqual(update["resources"]["lamp.led"], [])
+        with self.request("/api/v1/activity") as stream:
+            replay = json.loads(stream.readline().removeprefix(b"data: "))
+        self.assertTrue(replay["reset"])
+        self.assertEqual(replay["events"][-3:], update["events"])
+
+    def test_face_alert_streams_and_replays_under_detector_run_with_voice_off(self):
+        with patch("hardware_sdk.camera.Camera.latest_frame", side_effect=lambda: (monotonic(), None)), \
+                patch("hardware_sdk.face_detection.FaceClassifier.classify", return_value=(True, True)):
+            started = time()
+            detector = self.action("run_behavior", name="detect_person")
+            try:
+                with self.request("/api/v1/activity") as stream:
+                    deadline = monotonic() + 4
+                    while monotonic() < deadline:
+                        line = stream.readline()
+                        if line.startswith(b"data: "):
+                            update = json.loads(line[6:])
+                            alerts = [e for e in update["events"] if e["kind"] == "face_alert"
+                                      and e["run_id"] == detector["run_id"]]
+                            if alerts:
+                                break
+                    else:
+                        self.fail("The activity stream did not deliver the camera observation")
+                alert, = alerts
+                self.assertEqual(alert["name"], "detect_person")
+                self.assertLessEqual(started, alert["timestamp"])
+                self.assertLessEqual(alert["timestamp"], time())
+                self.assertEqual(update["resources"]["audio.input"], [])
+                self.assertEqual(update["resources"]["camera.rgb"][0]["run_id"], detector["run_id"])
+            finally:
+                self.action("cancel_run", run_id=detector["run_id"])
+        with self.request("/api/v1/activity") as stream:
+            replay = json.loads(stream.readline().removeprefix(b"data: "))
+        events = [e for e in replay["events"] if e["run_id"] == detector["run_id"]]
+        self.assertEqual([e["kind"] for e in events], ["requested", "admitted", "face_alert", "canceled"])
+        self.assertEqual(events[2], alert)
+
+    def test_discovery_model_and_browser_stream(self):
+        with self.request("/api/v1/actions") as response:
+            tools = {action["name"]: action for action in json.load(response)}
+        self.assertIn("nod", tools["run_behavior"]["parameters"]["properties"]["name"]["enum"])
+        with self.request("/api/v1/model") as response:
+            model = json.load(response)
+        with self.request(model["url"]) as response:
+            self.assertIn(model["joints"]["head.pitch"].encode(), response.read())
+        with self.request("/api/v1/actions/run_behavior", b'{"name":"curious"}') as response:
+            self.assertGreater(json.load(response)["duration_s"], 0)
+        for _ in range(2):
+            with self.request("/api/v1/events") as stream:
+                self.assertEqual(stream.headers.get_content_type(), "text/event-stream")
+                self.assertEqual(json.loads(stream.readline().removeprefix(b"data: "))["motion"], "curious")
+        with self.request("/api/v1/actions/stop", b"{}") as response:
+            self.assertEqual(response.status, 200)
+        with self.request("/api/v1/state") as response:
+            self.assertIsNone(json.load(response)["motion"])
+
+    def test_catalog_and_admission_agree_on_greet_claims(self):
+        self.addCleanup(self.action, "stop")
+        with self.request("/api/v1/actions") as response:
+            tools = {tool["name"]: tool for tool in json.load(response)}
+        behavior = tools["run_behavior"]
+        self.assertEqual(behavior["behaviors"]["voice_session"]["lend"], ["audio.output"])
+        self.assertEqual(behavior["behaviors"]["voice_session"]["borrow"], [])
+        self.assertEqual(behavior["behaviors"]["speak"]["borrow"], [])
+        self.assertEqual(behavior["behaviors"]["greet_person"]["lend"], [])
+        self.assertEqual(behavior["behaviors"]["greet_person"]["borrow"], [])
+        for dance in ("dance_gangnam", "dance_uptown_funk", "dance_stayin_alive"):
+            self.assertEqual(behavior["behaviors"][dance]["borrow"], ["audio.output"])
+        self.assertIn("greet_person", behavior["parameters"]["properties"]["name"]["enum"])
+        advertised = behavior["behaviors"]["greet_person"]["claims"]
+        self.assertEqual(advertised, {"lamp.motion": "write", "lamp.led": "write"})
+        self.assertEqual(behavior["behaviors"]["move_joints"]["claims"], behavior["behaviors"]["nod"]["claims"])
+        self.assertEqual(behavior["behaviors"]["set_light"]["claims"], behavior["behaviors"]["pulse"]["claims"])
+        pulse = self.action("run_behavior", name="pulse", arguments={"cycles": 1})
+        with self.assertRaises(HTTPError) as raised:
+            self.action("run_behavior", name="greet_person")
+        with raised.exception as response:
+            self.assertEqual(response.code, 409)
+            denied = json.load(response)
+        self.assertEqual(denied["claims"], advertised)
+        self.assertEqual(denied["error"]["owners"], {"lamp.led": [pulse["run_id"]]})
+        with self.request("/api/v1/state") as response:
+            self.assertIsNone(json.load(response)["motion"])
+        self.action("cancel_run", run_id=pulse["run_id"])
+        greet = self.action("run_behavior", name="greet_person")
+        self.assertEqual(greet["status"], "RUNNING")
+        self.assertEqual(greet["claims"], advertised)
+
+    def test_one_behavior_catalog_reports_observations_and_startup(self):
+        with self.request("/api/v1/actions") as response:
+            tools = {tool["name"]: tool for tool in json.load(response)}
+        self.assertEqual(set(tools), {"run_behavior", "stop", "cancel_run"})
+        behaviors = tools["run_behavior"]["behaviors"]
+        self.assertEqual({name for name, entry in behaviors.items() if entry["on_startup"]},
+                         {"idle_motion", "detect_person", "voice_session"})
+        self.assertEqual(behaviors["detect_person"]["emits"], ["face_alert"])
+        self.assertEqual(behaviors["voice_session"]["handles"], ["face_alert"])
+        self.assertEqual(behaviors["blink"]["emits"], [])
+        self.assertEqual(behaviors["acknowledge"]["capability"], "nod")
+        self.assertEqual(behaviors["acknowledge"]["cycles"], 3)
+        self.assertEqual(behaviors["idle_motion"]["statechart"], "IdleMotion")
+
+    def test_errors(self):
+        for path, data, media, code in [
+            ("run_behavior", b'{"name":"greet"}', "application/json", 400),
+            ("run_behavior", b"bad", "application/json", 400),
+            ("run_behavior", b'{"name":"set_light","arguments":{"brightness":2}}', "application/json", 400),
+            ("stop", b"{}", "text/plain", 415),
+            ("play_light_effect", b'{"name":"blink"}', "application/json", 404),
+            ("run_behavior", b'{"name":"speak"}', "application/json", 400),
+            ("run_behavior", b'{"name":"nod","arguments":{"brightness":0.5}}', "application/json", 400),
+            ("run_behavior", b'{"name":"blink","arguments":{"cycles":true}}', "application/json", 400),
+            ("unknown", b"{}", "application/json", 404),
+            ("cancel_run", b'{"run_id":"missing"}', "application/json", 404),
+        ]:
+            with self.subTest(path=path), self.assertRaises(HTTPError) as raised:
+                self.request("/api/v1/actions/" + path, data, media)
+            self.assertEqual(raised.exception.code, code)
+            raised.exception.close()
