@@ -16,5 +16,6 @@ def build_catalog(primitives, idle_shift, play):
         if name in capabilities:
             raise ValueError(f"Duplicate capability name: {name}")
         capabilities[name] = Capability(
-            name, f"Play {name}.", fields({}), tuple(composition.tracks), partial(play, composition))
+            name, composition.description or f"Play {name}.", fields({}),
+            tuple(composition.tracks), partial(play, composition))
     return capabilities

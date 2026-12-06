@@ -92,22 +92,24 @@ def blink(start):
 
 
 GESTURES = {item.name: item for item in (
-    Composition("nod", {Output.MOTION: nod}),
-    Composition("stand", {Output.MOTION: stand}),
-    Composition("neutral", {Output.MOTION: neutral}),
+    Composition("nod", {Output.MOTION: nod}, description="Dip the shade and lift it back in acknowledgment."),
+    Composition("stand", {Output.MOTION: stand}, description="Straighten up and hold the upright pose."),
+    Composition("neutral", {Output.MOTION: neutral}, description="Return to the resting pose and hold it."),
     Composition("greet_person", {Output.MOTION: look_at_screen, Output.LIGHT: greeting_blink},
-                light_after_motion_beats=2),
-    Composition("droop", {Output.MOTION: droop}),
-    Composition("spin", {Output.MOTION: spin}),
-    Composition("dance_gangnam", {Output.MOTION: gangnam_bounce, Output.LIGHT: gangnam_lights}),
+                light_after_motion_beats=2, description="Face the viewer, blink a hello, then settle at rest."),
+    Composition("droop", {Output.MOTION: droop}, description="Lower the shade into a slouch and hold it."),
+    Composition("spin", {Output.MOTION: spin}, description="Sweep the base left and right, then return to its starting angle."),
+    Composition("dance_gangnam", {Output.MOTION: gangnam_bounce, Output.LIGHT: gangnam_lights},
+                description="Dance the Gangnam Style hook with bouncing side steps and flashes of light."),
     UPTOWN_FUNK,
     STAYIN_ALIVE,
-    Composition("excited", {Output.MOTION: excited}),
-    Composition("curious", {Output.MOTION: curious}),
-    Composition("shy", {Output.MOTION: shy, Output.LIGHT: shy_glow}),
+    Composition("excited", {Output.MOTION: excited}, description="Tuck down, spring up and perk the shade in delight."),
+    Composition("curious", {Output.MOTION: curious}, description="Glance sideways, pause and lean in for a closer look."),
+    Composition("shy", {Output.MOTION: shy, Output.LIGHT: shy_glow},
+                description="Turn away and dim, then peek back as the light returns."),
 )}
 
 LIGHT_EFFECTS = {item.name: item for item in (
-    Composition("blink", {Output.LIGHT: blink}),
-    Composition("pulse", {Output.LIGHT: pulse}),
+    Composition("blink", {Output.LIGHT: blink}, description="Flash off and on, then restore the starting brightness."),
+    Composition("pulse", {Output.LIGHT: pulse}, description="Fade to dark, up to full, then back to the starting brightness."),
 )}

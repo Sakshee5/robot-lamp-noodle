@@ -20,6 +20,7 @@ class Composition:
     tracks: Mapping[Output, Score]
     # A light cue can wait for a speed-limited motion beat to finish.
     light_after_motion_beats: int = 0
+    description: str = ""
 
 
 @dataclass(frozen=True)

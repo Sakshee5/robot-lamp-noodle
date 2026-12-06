@@ -22,7 +22,7 @@ class Cue:
                                    "head.pitch": self.head})
 
 
-def _dance(name, cues, accents, dim):
+def _dance(name, description, cues, accents, dim):
     def motion(start):
         steps = []
         previous = 0
@@ -46,7 +46,7 @@ def _dance(name, cues, accents, dim):
         steps.append((cues[-1].at - previous, start))
         return steps
 
-    return Composition(name, {Output.MOTION: motion, Output.LIGHT: light})
+    return Composition(name, {Output.MOTION: motion, Output.LIGHT: light}, description=description)
 
 
 PINK = "#ff2381"
@@ -55,7 +55,7 @@ ICE = "#a9faff"
 VIOLET = "#a65bff"
 MINT = "#1effb4"
 
-UPTOWN_FUNK = _dance("dance_uptown_funk", (
+UPTOWN_FUNK = _dance("dance_uptown_funk", "Dance to Uptown Funk with sharp turns and pink, gold and blue light.", (
     #    sec   base shoulder elbow neck head
     # Cock left and hang there through the vocal.
     Cue(0.34,  -16,   8, -10, -14,  10, hold=0.13),
@@ -77,7 +77,7 @@ UPTOWN_FUNK = _dance("dance_uptown_funk", (
     (5.78, PINK)), dim=0.16)
 
 
-STAYIN_ALIVE = _dance("dance_stayin_alive", (
+STAYIN_ALIVE = _dance("dance_stayin_alive", "Dance to Stayin' Alive with disco turns, pointing poses and colored light.", (
     # Coil both yaw axes, then drive them together while the shade climbs.
     Cue(0.22,   -8,   5,  -6,  -9,   7),
     Cue(0.80,  -34,  -9,  10, -37, -17),

@@ -67,7 +67,8 @@ def idle_gesture():
         beats.extend([(uniform(0.65, 1.0), start), (uniform(0.15, 0.65), start)])
         return beats
 
-    return Composition("idle_shift", {Output.MOTION: score})
+    return Composition("idle_shift", {Output.MOTION: score},
+                       description="Make a small spontaneous glance, sway, fidget or stretch and settle back.")
 
 
 def idle_window(start, now, seconds, speeds, score):

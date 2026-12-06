@@ -14,8 +14,16 @@ def behavior_parameters(behaviors, bindings):
     """Group behaviors with identical input schemas into one tool signature."""
     schema = name_selector(behaviors)
     groups = []
+    descriptions = []
     for name, behavior in behaviors.items():
-        parameters = behavior.parameters(bindings[behavior.capability])
+        binding = bindings[behavior.capability]
+        description = binding.description
+        if behavior.adjustable_cycles:
+            description += f" Omit cycles for {behavior.cycles} repetitions."
+        elif behavior.cycles > 1:
+            description += f" Performs this movement {behavior.cycles} times per call."
+        descriptions.append(f"{name} — {description}")
+        parameters = behavior.parameters(binding)
         for existing, names in groups:
             if parameters == existing:
                 names.append(name)
@@ -24,6 +32,7 @@ def behavior_parameters(behaviors, bindings):
             groups.append((parameters, [name]))
 
     if groups:
+        schema["properties"]["name"]["description"] = "\n".join(descriptions)
         schema["properties"]["arguments"] = {"type": "object", "anyOf": [
             {**deepcopy(parameters), "description": "Arguments for " + ", ".join(names) + "."}
             for parameters, names in groups

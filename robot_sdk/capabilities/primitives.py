@@ -4,14 +4,20 @@ from contracts.action_schema import fields, number
 from .definitions import Capability, Output
 
 
+DEFAULT_JOINT_DURATION_S = 0.5
+
+
 def build_primitives(joints, *, move_joints, set_light, stop) -> dict[str, Capability]:
     targets = fields({name: number(joint.minimum, joint.maximum)
                       for name, joint in joints.items()}, minimum=1)
     definitions = (
         Capability("move_joints", "Move selected joints to absolute angles in degrees.",
-                   fields({"joints": targets, "duration_s": number(0, 60)}, required=["joints"]),
+                   fields({"joints": targets, "duration_s": {
+                       **number(0, 60), "description": f"Requested duration in seconds. Defaults to {DEFAULT_JOINT_DURATION_S}. "
+                                                       "Joint speed limits can extend the movement.",
+                   }}, required=["joints"]),
                    (Output.MOTION,), move_joints),
-        Capability("set_light", "Set bulb brightness from 0 to 1 or its RGB hex color.",
+        Capability("set_light", "Set bulb brightness from 0 to 1, its RGB hex color, or both. Omitted settings keep their current values.",
                    fields({"brightness": number(0, 1),
                            "color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"}}, minimum=1),
                    (Output.LIGHT,), set_light),
