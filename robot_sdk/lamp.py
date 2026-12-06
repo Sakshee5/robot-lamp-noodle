@@ -2,6 +2,7 @@ import threading
 import time
 
 from contracts.action_schema import number, validate
+from .aiming import aiming_pose, resolve_target
 from .capabilities.catalog import build_catalog
 from .capabilities.definitions import Composition, Output
 from .capabilities.idle import idle_gesture, idle_window
@@ -20,13 +21,14 @@ class Lamp:
         self.speeds = {name: joint.speed for name, joint in self.joints.items()}
         primitives = build_primitives(
             self.joints, move_joints=self._move_joints, set_light=self._set_light,
-            stop=self._stop)
+            aim_light_at=self._aim_light_at, stop=self._stop)
         self._idle_shift = idle_gesture()
         self.capabilities = build_catalog(primitives, self._idle_shift, self._play)
         now = clock()
         self.motion = Timeline(NEUTRAL_POSE_DEG, now)
         self.light = Timeline({"brightness": 0.7, "color": "#ffdc9e"}, now)
         self.motion_name = self.light_name = None
+        self.aim_target = None
 
     def state(self):
         with self.lock:
@@ -36,11 +38,13 @@ class Lamp:
             return {"joints_deg": joints,
                     "is_neutral": motion is None and joints == NEUTRAL_POSE_DEG,
                     "led": self.light.sample(now),
+                    "aim_target": self.aim_target.copy() if self.aim_target else None,
                     "motion": motion,
                     "light_effect": self.light_name if now < self.light.end else None}
 
     def _freeze(self, now, motion, light):
         if motion:
+            self.aim_target = None
             self.motion = Timeline(self.motion.sample(now), now)
             self.motion_name = None
         if light:
@@ -57,6 +61,7 @@ class Lamp:
         score = self._idle_shift.tracks[Output.MOTION]
         with self.lock:
             self.motion = idle_window(self.motion.sample(start_at), start_at, seconds, self.speeds, score)
+            self.aim_target = None
             self.motion_name = "idle_shift"
             return self.motion.end - start_at
 
@@ -69,6 +74,14 @@ class Lamp:
         self.motion = Timeline(self.motion.sample(now), now, beats, self.speeds)
         self.motion_name = "move_joints"
         return self.motion.end
+
+    def _aim_light_at(self, arguments, now):
+        target = resolve_target(arguments, self.aim_target)
+        pose, limited = aiming_pose(target, self.joints)
+        end = self._move_joints({"joints": pose}, now)
+        self.motion_name = "aim_light_at"
+        self.aim_target = {**target, "limited": limited}
+        return end
 
     def _set_light(self, arguments, now):
         self.light = Timeline({**self.light.sample(now), **arguments}, now)
@@ -117,6 +130,8 @@ class Lamp:
         with self.lock:
             now = self.clock() if start_at is None else start_at
             end = capability.execute(arguments, now)
+            if Output.MOTION in capability.outputs and action != "aim_light_at":
+                self.aim_target = None
             result = {"action": action, "duration_s": end - now}
             if Output.MOTION in capability.outputs and self.motion.phases:
                 result["phases"] = self.motion.phases

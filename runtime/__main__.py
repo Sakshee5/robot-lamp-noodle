@@ -18,6 +18,8 @@ def main():
     parser.add_argument("--profile", required=True, choices=PROFILES)
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-voice", action="store_true", help="Wait for an explicit voice_session.")
+    parser.add_argument("--visual-grounding", action="store_true",
+                        help="Allow an explicit visual voice request to send a webcam snapshot to OpenAI.")
     for name in ("camera", "microphone", "speaker"):
         default = getattr(MediaDevices, name)
         parser.add_argument(f"--{name}", default=default, metavar="DEVICE",
@@ -33,12 +35,13 @@ def main():
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         make_profile, make_viewer_model = PROFILES[args.profile]
-        profile = make_profile(hardware=devices)
+        profile = make_profile(hardware=devices, visual_grounding=args.visual_grounding)
         viewer_model = make_viewer_model()
         if args.no_voice and "voice_session" in profile.behaviors:
             policy = StartPolicy(explicit=profile.start_policy("voice_session").explicit)
             profile = replace(profile, starts={**profile.starts, "voice_session": policy})
-        with RuntimeServer(("127.0.0.1", args.port), Runtime(profile), viewer_model) as server:
+        with RuntimeServer(("127.0.0.1", args.port), Runtime(profile), viewer_model,
+                           latest_frame=devices.latest_camera_frame if devices.camera else None) as server:
             print(f"{args.profile} runtime and API at http://127.0.0.1:{server.server_port}", flush=True)
             for run in server.runtime.launch():
                 name = run["arguments"]["name"]

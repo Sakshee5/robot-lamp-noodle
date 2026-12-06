@@ -8,7 +8,7 @@ Noodle is an expressive robot desk lamp you can run in a browser simulator. Ask 
 
 - **Move and light up.** Noodle looks around when idle. Trigger a gesture, set the bulb color, or play a dance with synchronized motion and light.
 - **Talk and gesture.** With OpenAI voice enabled, ask “What’s your name?” or “Can you nod?” and watch the lamp respond.
-- **Notice a visitor.** With a webcam connected, Noodle detects when a face appears. Camera frames stay on the host. Noodle turns toward the visitor and blinks when its joints and light are free. With voice active, it can also say hello.
+- **Notice a visitor.** With a webcam connected, Noodle detects when a face appears. Face detection runs locally. Noodle turns toward the visitor and blinks when its joints and light are free. With voice active, it can also say hello.
 - **Show what it’s doing.** The browser’s **Request trace** shows which behaviors ran. **Resources** shows which behavior controls the joints, light, or speaker.
 
 Noodle can watch for a visitor, carry on a conversation, and nod at the same time. Each behavior has its own run, so ending the conversation can leave the camera watching. The robot profile decides which behaviors an encounter can start. [Why behaviors run independently](docs/behavior-model.md#why-behaviors-run-independently)
@@ -31,6 +31,22 @@ Open [the simulator](http://127.0.0.1:8765). Leave the server running and paste 
 ```sh
 curl -sS http://127.0.0.1:8765/api/v1/actions/run_behavior \
   -H 'Content-Type: application/json' -d '{"name":"greet_person"}'
+```
+
+## Aim at a webcam target
+
+Start the runtime with the laptop webcam and open the simulator. Click **Show webcam**, hold a mug in view and click it. The white ring marks your selection. The glow shows where the moving shade’s beam intersects the simulated working plane. Arrow keys nudge the target by 5% of the image. **Release aim** frees the neck for greetings and idle motion. The grid also works with the webcam off.
+
+```sh
+.venv/bin/python -m runtime --profile lamp --no-voice --microphone none --speaker none
+```
+
+The unmirrored preview uses the runtime’s host camera. The simulation assumes a fixed webcam with a 62° horizontal field of view and a plane 60 cm in front of it. Try holding the mug roughly that far away. A selected point stays fixed when the mug moves. Aiming preserves the LED setting.
+
+With voice enabled, try “shine light on my face,” then “a little left.” Face selection uses local frontal-face detection. For a named object such as “this mug,” start with `--visual-grounding` and voice enabled. This makes a webcam snapshot available to the OpenAI voice delegate on an explicit visual request. The preview and click controls work without an API key. To run the voice demo with your API key configured:
+
+```sh
+.venv/bin/python -m runtime --profile lamp --visual-grounding
 ```
 
 ## Enable voice

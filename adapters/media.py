@@ -6,7 +6,8 @@ from dataclasses import dataclass
 from contracts.action_schema import fields
 from contracts.resource_names import AUDIO_INPUT, AUDIO_OUTPUT, CAMERA_RGB
 from hardware_sdk import DeviceCapability, MediaDevices
-from perception.face_detection import FaceDetector
+from hardware_sdk.camera import Snapshot
+from perception.face_detection import FaceClassifier, FaceDetector
 from runtime.bindings import Binding
 from runtime.resources import Access
 
@@ -68,6 +69,23 @@ class HardwareAdapter:
         duplex = hardware.microphone is not None and hardware.speaker is not None
         return cls(capabilities, voice_audio=hardware.voice_audio if duplex else None,
                    latest_frame=hardware.latest_camera_frame if hardware.camera is not None else None)
+
+
+def webcam_bindings(latest_frame, capture_binding):
+    def start_preview(arguments, start_at):
+        latest_frame()
+
+    def locate(frame):
+        return Snapshot(FaceClassifier().face_target(frame))
+
+    bindings = {"detect_person": detection_binding(latest_frame),
+                "preview_camera": Binding("Show the host webcam in the simulator.", fields({}),
+                                         {CAMERA_RGB: Access.READ}, start_preview, lambda state: True, lambda: None)}
+    if capture_binding is not None:
+        face = DeviceCapability("locate_face", CAMERA_RGB, "Locate one frontal face in webcam coordinates.",
+                                fields({}), locate, shared_read=True, checks=capture_binding.checks)
+        bindings["locate_face"] = bind_device_capability(face)
+    return bindings
 
 
 def detection_binding(latest_frame):

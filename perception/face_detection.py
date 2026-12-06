@@ -55,15 +55,32 @@ class FaceClassifier:
         self.frontal = load("frontalface_default")
         self.profile = load("profileface")
 
-    def classify(self, frame, check_profile):
+    @staticmethod
+    def _gray(frame):
         height, width = frame.shape[:2]
         scale = min(1, 320 / max(width, height))
         small = cv2.resize(frame, (max(1, round(width * scale)), max(1, round(height * scale))),
                            interpolation=cv2.INTER_AREA)
-        gray = cv2.equalizeHist(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY))
+        return cv2.equalizeHist(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY))
+
+    @staticmethod
+    def _boxes(cascade, image):
+        return cascade.detectMultiScale(image, scaleFactor=1.1, minNeighbors=5, minSize=(24, 24))
+
+    def face_target(self, frame):
+        gray = self._gray(frame)
+        boxes = self._boxes(self.frontal, gray)
+        if len(boxes) != 1:
+            raise ValueError("Show one frontal face or click the intended target in the preview")
+        x, y, w, h = boxes[0]
+        return {"x": (x + w / 2) / gray.shape[1], "y": (y + h / 2) / gray.shape[0],
+                "aspect": frame.shape[1] / frame.shape[0]}
+
+    def classify(self, frame, check_profile):
+        gray = self._gray(frame)
 
         def found(cascade, image):
-            return len(cascade.detectMultiScale(image, scaleFactor=1.1, minNeighbors=5, minSize=(24, 24))) > 0
+            return len(self._boxes(cascade, image)) > 0
 
         frontal = found(self.frontal, gray)
         present = frontal or (check_profile and (found(self.profile, gray) or found(self.profile, cv2.flip(gray, 1))))

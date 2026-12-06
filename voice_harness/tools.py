@@ -54,7 +54,19 @@ class LampTools:
 
     @staticmethod
     def receipt(run):
-        return {key: run[key] for key in ("run_id", "action", "arguments", "status", "message", "error")}
+        receipt = {key: run[key] for key in ("run_id", "action", "arguments", "status", "message", "error")}
+        if run["arguments"].get("name") == "locate_face" and "result" in run:
+            receipt["target"] = run["result"]
+        return receipt
+
+    @staticmethod
+    def tool_output(run):
+        receipt = LampTools.receipt(run)
+        if run["arguments"].get("name") == "capture_frame" and run["status"] == "SUCCESS":
+            frame = run["result"]
+            return [{"type": "input_text", "text": json.dumps({**receipt, "aspect": frame["aspect"]})},
+                    {"type": "input_image", "image_url": "data:image/png;base64," + frame["data_base64"]}]
+        return json.dumps(receipt)
 
     def append_commentary(self, data):
         self.replies.put_nowait({"type": "session.commentary.append", "event_id": uuid4().hex,
@@ -79,11 +91,11 @@ class LampTools:
                 values = json.loads(call["arguments"])
                 validate(values, self.definitions[call["name"]]["parameters"])
                 run = execute(call["name"], values, call_id=call["call_id"])
-                result = self.receipt(run)
+                output = self.tool_output(run)
                 if run["status"] == "RUNNING":
                     self.watching[run["run_id"]] = call["call_id"]
             except (ValueError, TypeError, RecursionError) as exc:
-                result = {"status": "FAILED", "message": str(exc)}
+                output = json.dumps({"status": "FAILED", "message": str(exc)})
             self.replies.put_nowait({"type": "response.item.create", "item": {
-                "type": "function_call_output", "call_id": call["call_id"], "output": json.dumps(result)}})
+                "type": "function_call_output", "call_id": call["call_id"], "output": output}})
         self.replies.put_nowait({"type": "response.create"})

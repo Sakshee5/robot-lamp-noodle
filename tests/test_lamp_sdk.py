@@ -19,7 +19,7 @@ class LampTest(unittest.TestCase):
         self.assertEqual(set(self.lamp.capabilities), {
             "move_joints", "set_light", "stop", "nod", "stand", "neutral", "droop", "spin", "dance_gangnam",
             "dance_uptown_funk", "dance_stayin_alive", "excited", "curious", "shy", "blink", "pulse",
-            "idle_shift", "greet_person",
+            "idle_shift", "greet_person", "aim_light_at",
         })
         self.lamp.execute("set_light", {"brightness": 0.4})
         receipt = self.lamp.execute("greet_person", {})

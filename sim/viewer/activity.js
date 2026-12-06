@@ -42,7 +42,7 @@ const labels = {
   failed: 'Run failed', canceled: 'Run canceled', lent: 'Resource lent', returned: 'Resource returned',
   face_alert: 'Face detected', idle_acquired: 'Idle movement started', idle_yielded: 'Idle movement paused',
   idle_resting: 'Resting between movements',
-  precondition: 'Precondition checked', phase_started: 'Phase started',
+  retargeted: 'Aim adjusted', precondition: 'Precondition checked', phase_started: 'Phase started',
 };
 
 function eventRow(event) {
@@ -107,6 +107,10 @@ let history = [];
 const cards = new Map();
 function renderActivity(update) {
   renderOwners(update.resources);
+  const owner = update.resources['lamp.motion']?.find(run => run.name === 'aim_light_at');
+  const release = document.querySelector('#release-aim');
+  release.dataset.runId = owner?.run_id ?? '';
+  release.disabled = !owner;
   const previousSequence = history.at(-1)?.sequence ?? 0;
   history = update.reset ? update.events :
     history.filter(event => event.sequence >= update.first_sequence).concat(update.events);

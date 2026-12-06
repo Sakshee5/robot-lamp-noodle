@@ -111,4 +111,4 @@ class Camera:
         ok, png = cv2.imencode(".png", image)
         if not ok:
             raise RuntimeError("could not encode webcam frame")
-        return Snapshot({"mime_type": "image/png", "data_base64": b64encode(png).decode("ascii")})
+        return Snapshot({"aspect": width / height, "mime_type": "image/png", "data_base64": b64encode(png).decode("ascii")})

@@ -1,13 +1,15 @@
 """Select the lamp's repertoire and bind it to the configured body and peripherals."""
 
+from dataclasses import asdict
 from pathlib import Path
 
 from adapters.lamp import body_resource_map, lamp_bindings
-from adapters.media import HardwareAdapter, bind_device_capability, detection_binding
+from adapters.media import HardwareAdapter, bind_device_capability, webcam_bindings
 from api.viewer_model import ViewerModel
 from hardware_sdk import MediaDevices
 from hardware_sdk.capability import device_sessions
 from robot_sdk import Lamp
+from robot_sdk.aiming import WEBCAM
 from robot_sdk.lamp_model import LAMP_URDF, VIEW_POSITION, VIEW_TARGET, load_joints
 from runtime.behaviors.catalog import BUILTIN_BEHAVIORS
 from runtime.behaviors.definition import supported_behaviors
@@ -33,11 +35,12 @@ DANCE_CLIPS = {
 
 
 def lamp_viewer_model():
-    return ViewerModel(urdf=LAMP_URDF, position=VIEW_POSITION, target=VIEW_TARGET,
+    return ViewerModel(urdf=LAMP_URDF, position=VIEW_POSITION, target=VIEW_TARGET, webcam=asdict(WEBCAM),
                        joints={name: joint.urdf_name for name, joint in load_joints().items()})
 
 
-def lamp_profile(lamp=None, *, hardware=_DEFAULT_HARDWARE, repertoire=BUILTIN_BEHAVIORS, starts=None):
+def lamp_profile(lamp=None, *, hardware=_DEFAULT_HARDWARE, repertoire=BUILTIN_BEHAVIORS, starts=None,
+                 visual_grounding=False):
     lamp = Lamp() if lamp is None else lamp
     adapter = HardwareAdapter.from_hardware(MediaDevices() if hardware is _DEFAULT_HARDWARE else hardware)
     bindings = lamp_bindings(lamp)
@@ -61,19 +64,25 @@ def lamp_profile(lamp=None, *, hardware=_DEFAULT_HARDWARE, repertoire=BUILTIN_BE
         raise ValueError(f"Unknown behavior in start policy: {sorted(starts.keys() - repertoire.keys())}")
     policies = {**LAMP_STARTS, **(starts or {})}
     requested = {behavior.capability for behavior in repertoire.values()}
-    if "detect_person" in requested and adapter.latest_frame is not None:
-        if "detect_person" in bindings:
-            raise ValueError("Duplicate capability in lamp profile: detect_person")
-        bindings["detect_person"] = detection_binding(adapter.latest_frame)
+    if adapter.latest_frame is not None:
+        for name, binding in webcam_bindings(adapter.latest_frame, bindings.get("capture_frame")).items():
+            if name not in requested:
+                continue
+            if name in bindings:
+                raise ValueError(f"Duplicate capability in lamp profile: {name}")
+            bindings[name] = binding
 
     mapping = body_resource_map()
     if "voice_session" in requested and adapter.voice_audio is not None:
         if "voice_session" in bindings:
             raise ValueError("Duplicate capability in lamp profile: voice_session")
-        body = {name: spec for name, spec in repertoire.items()
-                if spec.capability in lamp.capabilities and policy_for(name, spec, policies).explicit}
-        available_body = supported_behaviors(body, bindings, resources, resource_map=mapping)
-        tools = behavior_parameters(available_body, bindings) if available_body else None
+        voice_capabilities = {*lamp.capabilities, "locate_face"}
+        if visual_grounding:
+            voice_capabilities.add("capture_frame")
+        voice_repertoire = {name: spec for name, spec in repertoire.items()
+                           if spec.capability in voice_capabilities and policy_for(name, spec, policies).explicit}
+        available = supported_behaviors(voice_repertoire, bindings, resources, resource_map=mapping)
+        tools = behavior_parameters(available, bindings) if available else None
         bindings["voice_session"] = voice_binding(adapter.voice_audio, tools)
 
     behaviors = supported_behaviors(repertoire, bindings, resources, resource_map=mapping)
