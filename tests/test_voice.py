@@ -108,7 +108,9 @@ class VoiceTest(TestCase):
         self.assertEqual(start["model"], "gpt-live-1")
         self.assertIn("You are Noodle", start["instructions"])
         self.assertEqual(start["audio"]["format"], {"type": "audio/pcm", "rate": 24000})
-        tools = start["delegation"]["responses"]["tools"]
+        delegation = start["delegation"]["responses"]
+        self.assertEqual(delegation["model"], "gpt-6.2-sol")
+        tools = delegation["tools"]
         self.assertEqual([tool["name"] for tool in tools], ["run_behavior"])
         allowed = set(tools[0]["parameters"]["properties"]["name"]["enum"])
         self.assertTrue({"move_joints", "set_light", "blink", "greet_person"} <= allowed)
@@ -117,6 +119,23 @@ class VoiceTest(TestCase):
 
     def behavior(self, name):
         return self.runtime.run_behavior(name)
+
+    def test_voice_and_delegate_receive_their_respective_body_language_instructions(self):
+        self.runtime.run_behavior("voice_session")
+        start = self.event("session.start")["session"]
+        self.assertIn("silent acknowledgment", start["instructions"])
+        self.assertNotIn("run_behavior", start["instructions"])
+        backend = start["delegation"]["responses"]
+        self.assertIn("social intent", backend["instructions"])
+        tool, = backend["tools"]
+        selector = tool["parameters"]["properties"]["name"]
+        repertoire = dict(line.split(" — ", 1) for line in selector["description"].splitlines())
+        self.assertEqual(set(repertoire), set(selector["enum"]))
+        self.assertIn("Flash off and on", repertoire["blink"])
+        self.assertIn("Omit cycles for 3 repetitions", repertoire["blink"])
+        self.assertIn("3 times per call", repertoire["acknowledge"])
+        self.assertNotIn("3 times", repertoire["nod"])
+        self.assertIn("lean in", repertoire["curious"])
 
     def render(self):
         out = np.zeros((441, 1), dtype=np.float32)
