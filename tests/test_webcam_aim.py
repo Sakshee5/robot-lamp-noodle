@@ -239,7 +239,9 @@ class WebcamTargetTest(TestCase):
         self.assertEqual(run["result"], {"x": .625, "y": .375, "aspect": 4/3})
         for boxes in ([], [(0, 0, 4, 4)] * 2):
             with self.assertLogs("runtime.controller", level="ERROR"):
-                self.assertEqual(locate(boxes)["status"], "FAILED")
+                run = locate(boxes)
+            self.assertEqual(run["status"], "FAILED")
+            self.assertEqual(run["error"]["message"], f"Expected one frontal face, detected {len(boxes)}")
         self.devices._camera.latest = (monotonic() - 1, self.frame)
         self.assertEqual(self.runtime.run_behavior("locate_face")["error"]["code"], "PRECONDITION_FAILED")
 

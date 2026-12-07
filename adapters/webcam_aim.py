@@ -87,4 +87,5 @@ class WebcamAiming:
             return binding.start(target, start_at)
 
         return replace(binding, start=start, parameters=fields({"target": IMAGE_POINT}),
-                       description="Turn toward the detected face or supplied webcam target, blink, then return to rest.")
+                       description="Turn, blink, then return to rest. An optional webcam target sets the direction. "
+                                   "By default, turn toward the latest detected face if available or face forward.")

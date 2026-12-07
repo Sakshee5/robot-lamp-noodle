@@ -11,8 +11,7 @@ class LampTools:
     def __init__(self, parameters):
         self.definitions = {"run_behavior": {
             "type": "function", "name": "run_behavior", "strict": False, "parameters": parameters,
-            "description": "Perform a physical request or express a conversational intent using the lamp's "
-                           "body and light. Choose one behavior by name and put its options in arguments.",
+            "description": "Run one available lamp behavior per call. Supply its name and any arguments.",
         }} if parameters is not None else {}
         self.pending = {}
         self.seen = set()

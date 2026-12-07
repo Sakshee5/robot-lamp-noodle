@@ -71,7 +71,7 @@ class FaceClassifier:
     def face_target(self, frame):
         targets, _ = self.classify(frame, check_profile=False)
         if len(targets) != 1:
-            raise ValueError("Show one frontal face or click the intended target in the preview")
+            raise ValueError(f"Expected one frontal face, detected {len(targets)}")
         return targets[0]
 
     def classify(self, frame, check_profile):

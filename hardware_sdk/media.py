@@ -34,7 +34,8 @@ class MediaDevices:
 
     def __iter__(self) -> Iterator[DeviceCapability]:
         if self.camera is not None:
-            yield DeviceCapability("capture_frame", CAMERA_RGB, "Capture one RGB webcam frame as PNG.",
+            yield DeviceCapability("capture_frame", CAMERA_RGB,
+                                   "Return one RGB webcam image as PNG and its aspect (frame width / height).",
                                    FRAME_PARAMETERS, self.capture_frame, self._camera.open, shared_read=True,
                                    checks={"max_frame_age_ms": self._camera.check_frame_age})
         if self.microphone is not None:

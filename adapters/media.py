@@ -81,7 +81,9 @@ def webcam_bindings(latest_frame, capture_binding):
     bindings = {"preview_camera": Binding("Show the host webcam in the simulator.", fields({}),
                                          {CAMERA_RGB: Access.READ}, start_preview, lambda state: True, lambda: None)}
     if capture_binding is not None:
-        face = DeviceCapability("locate_face", CAMERA_RGB, "Locate one frontal face in webcam coordinates.",
+        face = DeviceCapability("locate_face", CAMERA_RGB,
+                                "Return the center of a single frontal face as normalized webcam x, y "
+                                "and aspect (frame width / height).",
                                 fields({}), locate, shared_read=True, checks=capture_binding.checks)
         bindings["locate_face"] = bind_device_capability(face)
     return bindings
