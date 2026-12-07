@@ -2,10 +2,12 @@ import argparse
 import logging
 import signal
 from dataclasses import replace
+from pathlib import Path
 
 from api.server import RuntimeServer
 from api.static_files import URDF_LOADER_DIR
 from hardware_sdk import MediaDevices
+from perception.object_detection import DEFAULT_MODEL
 from robot_profiles.lamp import lamp_profile, lamp_viewer_model
 from runtime import Runtime
 from runtime.triggers import StartPolicy
@@ -20,12 +22,16 @@ def main():
     parser.add_argument("--no-voice", action="store_true", help="Wait for an explicit voice_session.")
     parser.add_argument("--visual-grounding", action="store_true",
                         help="Allow an explicit visual voice request to send a webcam snapshot to OpenAI.")
+    parser.add_argument("--object-model", type=Path, default=DEFAULT_MODEL if DEFAULT_MODEL.is_file() else None,
+                        help="Local YOLO26n ONNX Community export. Uses assets/models/yolo26n.onnx when installed.")
     for name in ("camera", "microphone", "speaker"):
         default = getattr(MediaDevices, name)
         parser.add_argument(f"--{name}", default=default, metavar="DEVICE",
                             type=lambda value: None if value == "none" else value,
                             help=f"Host {name} device (default {default}). Use 'none' to omit it.")
     args = parser.parse_args()
+    if args.object_model is not None and not args.object_model.is_file():
+        parser.error(f"Object detection model does not exist: {args.object_model}")
     if not (URDF_LOADER_DIR / "URDFLoader.js").is_file():
         parser.exit(1, "Install the viewer dependencies with: npm --prefix sim ci\n")
     devices = MediaDevices(args.camera, args.microphone, args.speaker)
@@ -35,7 +41,7 @@ def main():
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         make_profile, make_viewer_model = PROFILES[args.profile]
-        profile = make_profile(hardware=devices, visual_grounding=args.visual_grounding)
+        profile = make_profile(hardware=devices, visual_grounding=args.visual_grounding, object_model=args.object_model)
         viewer_model = make_viewer_model()
         if args.no_voice and "voice_session" in profile.behaviors:
             policy = StartPolicy(explicit=profile.start_policy("voice_session").explicit)

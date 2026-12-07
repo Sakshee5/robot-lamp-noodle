@@ -4,7 +4,7 @@ import json
 from queue import Empty, Queue
 from uuid import uuid4
 
-from contracts.action_schema import validate
+from contracts.action_schema import fields, validate
 
 
 class LampTools:
@@ -13,6 +13,12 @@ class LampTools:
             "type": "function", "name": "run_behavior", "strict": False, "parameters": parameters,
             "description": "Run one available lamp behavior per call. Supply its name and any arguments.",
         }} if parameters is not None else {}
+        if parameters and "follow_object" in parameters["properties"]["name"]["enum"]:
+            self.definitions["cancel_run"] = {
+                "type": "function", "name": "cancel_run", "strict": False,
+                "parameters": fields({"run_id": {"type": "string"}}, required=("run_id",)),
+                "description": "Stop a follow_object run started in this conversation. Use its run_id.",
+            }
         self.pending = {}
         self.seen = set()
         self.requests = Queue(maxsize=32)
@@ -54,8 +60,10 @@ class LampTools:
     @staticmethod
     def receipt(run):
         receipt = {key: run[key] for key in ("run_id", "action", "arguments", "status", "message", "error")}
-        if run["arguments"].get("name") == "locate_face" and "result" in run:
+        if run["arguments"].get("name") in ("locate_face", "locate_object") and "result" in run:
             receipt["target"] = run["result"]
+        if run["arguments"].get("name") == "follow_object" and "result" in run:
+            receipt["result"] = run["result"]
         return receipt
 
     @staticmethod
@@ -89,6 +97,10 @@ class LampTools:
                     raise ValueError("Unknown lamp tool")
                 values = json.loads(call["arguments"])
                 validate(values, self.definitions[call["name"]]["parameters"])
+                if call["name"] == "cancel_run":
+                    run_id = values["run_id"]
+                    if run_id not in self.watching or lookup(run_id)["arguments"].get("name") != "follow_object":
+                        raise ValueError("Choose an active follow_object run from this conversation.")
                 run = execute(call["name"], values, call_id=call["call_id"])
                 output = self.tool_output(run)
                 if run["status"] == "RUNNING":

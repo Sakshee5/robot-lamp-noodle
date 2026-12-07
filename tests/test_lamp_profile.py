@@ -176,7 +176,7 @@ class LampProfileTest(unittest.TestCase):
         self.assertEqual(camera_only.profile.startup_behaviors, (("idle_motion", {}), ("detect_person", {})))
         for action in ("capture_frame", "detect_person"):
             self.assertEqual(camera_only.actions["run_behavior"]["behaviors"][action]["claims"], {"camera.rgb": "read"})
-        self.assertEqual(camera_only.actions["run_behavior"]["behaviors"]["dance_gangnam"]["borrow"], [])
+        self.assertEqual(camera_only.actions["run_behavior"]["behaviors"]["dance_gangnam"]["borrow"], ["lamp.motion"])
         self.assertEqual(set(camera_only.resources()), {"lamp.motion", "lamp.led", "camera.rgb"})
         self.assertEqual(runtime.profile.behaviors.keys() - camera_only.profile.behaviors.keys(), {"record_audio", "speak", "voice_session"})
 
@@ -195,7 +195,7 @@ class LampProfileTest(unittest.TestCase):
                 self.assertEqual("speak" in catalog["behaviors"], speaker is not None)
                 dance = catalog["behaviors"]["dance_gangnam"]
                 self.assertEqual(dance["requires"], {"lamp.motion": "write", "lamp.led": "write"})
-                self.assertEqual(dance["borrow"], ["audio.output"] if speaker is not None else [])
+                self.assertEqual(dance["borrow"], ["audio.output", "lamp.motion"] if speaker is not None else ["lamp.motion"])
 
     def test_audio_resources_alone_do_not_supply_the_duplex_operation(self):
         devices = MediaDevices(camera=None)

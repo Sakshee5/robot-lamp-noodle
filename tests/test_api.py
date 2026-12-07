@@ -314,7 +314,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(behavior["behaviors"]["greet_person"]["lend"], [])
         self.assertEqual(behavior["behaviors"]["greet_person"]["borrow"], [])
         for dance in ("dance_gangnam", "dance_uptown_funk", "dance_stayin_alive"):
-            self.assertEqual(behavior["behaviors"][dance]["borrow"], ["audio.output"])
+            self.assertEqual(behavior["behaviors"][dance]["borrow"], ["audio.output", "lamp.motion"])
         self.assertIn("greet_person", behavior["parameters"]["properties"]["name"]["enum"])
         advertised = behavior["behaviors"]["greet_person"]["claims"]
         self.assertEqual(advertised, {"lamp.motion": "write", "lamp.led": "write"})

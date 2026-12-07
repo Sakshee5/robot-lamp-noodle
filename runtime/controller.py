@@ -155,7 +155,7 @@ class Runtime:
 
     def _refresh(self, *, allow_starts=True):
         if self._closed:
-            return self.profile.state()
+            return
         state = self.profile.state()
         for run in self._active_runs():
             try:
@@ -168,11 +168,10 @@ class Runtime:
             if run.is_terminated:
                 self._archive(run)
         if not allow_starts:
-            return state
+            return
         if self._observations or self._schedules:
             self._dispatch_observations()
             self._run_schedules()
-            state = self.profile.state()
         # Service device-originated requests after reconciling terminal outcomes.
         for run in self._active_runs():
             if run.binding.service is not None:
@@ -183,8 +182,6 @@ class Runtime:
                     if not run.is_terminated:
                         self._fail(run, exc)
                         self._archive(run)
-                state = self.profile.state()
-        return state
 
     def _fail(self, run, exc, *, code="EXECUTION_FAILED"):
         reason = exception_reason(exc)
@@ -200,7 +197,8 @@ class Runtime:
 
     def state(self):
         with self._lock:
-            return self._refresh()
+            self._refresh()
+            return self.profile.state()
 
     def resources(self):
         with self._lock:
@@ -241,9 +239,12 @@ class Runtime:
     def cancel(self, run_id):
         with self._lock:
             self._refresh()
-            if run_id in self._active:
-                return self._cancel(self._active[run_id], "by request")
-            return self._lookup(run_id)
+            return self._cancel_by_id(run_id)
+
+    def _cancel_by_id(self, run_id):
+        if run_id in self._active:
+            return self._cancel(self._active[run_id], "by request")
+        return self._lookup(run_id)
 
     def run_behavior(self, name, arguments=None):
         request = {"name": name}
@@ -266,6 +267,8 @@ class Runtime:
         if parent_run_id is not None and parent_run_id not in self._active:
             raise ValueError("Requesting run has ended")
         validate(arguments, self.actions[action]["parameters"])
+        if action == "cancel_run":
+            return self._cancel_by_id(arguments["run_id"])
         return self._start(action, arguments, trigger="explicit", parent_run_id=parent_run_id, call_id=call_id)
 
     def _start(self, action, arguments, *, trigger, parent_run_id=None, call_id=None, event=None):

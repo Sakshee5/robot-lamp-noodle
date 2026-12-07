@@ -4,7 +4,7 @@ Use this reference to look up a behavior’s claims, gesture timing, or soundtra
 
 ## Behavior resource inventory
 
-The default lamp profile exposes 27 behaviors across five resources when configured with a camera, microphone, and speaker. Each row groups behaviors with the same resource claims. A read can share the camera with other readers. A write gives one run control of that resource at a time.
+The default lamp profile selects behaviors from the configured body, camera, audio devices, and optional object model. Each row groups behaviors with the same resource claims. A read can share the camera with other readers. A write gives one run control of that resource at a time.
 
 | Resources claimed | Behaviors |
 |---|---|
@@ -12,7 +12,8 @@ The default lamp profile exposes 27 behaviors across five resources when configu
 | `lamp.led` (write) | `blink`, `pulse`, `set_light` |
 | `lamp.motion`, `lamp.led` (write both) | `greet_person`, `shy` |
 | `lamp.motion`, `lamp.led`, `audio.output` (write all three) | `dance_gangnam`, `dance_stayin_alive`, `dance_uptown_funk` |
-| `camera.rgb` (read) | `capture_frame`, `detect_person`, `locate_face`, `preview_camera` |
+| `camera.rgb` (read) | `capture_frame`, `detect_objects`, `detect_person`, `locate_face`, `locate_object`, `preview_camera` |
+| `camera.rgb` (read), `lamp.motion` (lendable write) | `follow_object` |
 | `audio.input` (write) | `record_audio` |
 | `audio.output` (write) | `speak` |
 | `audio.input`, `audio.output` (write both) | `voice_session` |
@@ -28,6 +29,10 @@ Use `{"direction":"left"}` for a horizontal nudge or `{"direction":"up-right"}` 
 The laptop profile supplies a fixed camera pose, a 62° horizontal field of view and a working plane 60 cm in front of the lens. At that depth the image spans about 72 cm horizontally. The adapter maps the image point onto this plane and passes an XYZ point to the lamp SDK. Absolute SDK targets take meters in the URDF `base_link` frame, for example `lamp.execute("aim_light_at", {"x": -0.72, "y": 0.18, "z": 0.77})`. The same analytic pointing solver serves aiming and targeted greetings.
 
 `locate_face` returns an aim point for a single frontal face in a fresh frame. Missing or ambiguous faces leave the current aim alone. Opening the webcam preview shares one `preview_camera` read claim across viewers and releases it when the last viewer disconnects.
+
+`detect_objects` starts at launch with a webcam and the installed YOLO26n model. It keeps local, timestamped tracks for COCO books and cups (called mugs in the behavior arguments). `locate_object` with `{"object":"book"}` returns a fresh normalized aim point and a `track_id`. With several books or mugs, supply `"side":"left"` or `"side":"right"` to select one.
+
+`follow_object` takes the same selector or an object name and a previously located `track_id`. It starts aiming immediately, skips small changes in the detected center, and lends motion to dances while the detector keeps watching. A brief occlusion holds the pose. A full second without a sighting, or an ambiguous association between overlapping detections, ends the run with `reason: target_lost`. A dance retains motion if the target disappears during playback. Cancel the follow run to release its claim explicitly. [Model setup and demo](../README.md#follow-a-book-or-mug)
 
 When `detect_person` has seen exactly one frontal face in its latest sample (up to one second old), `greet_person` aims at the center of that face in the webcam view. It takes the position once at the start of the greeting, blinks after the turn, then returns to neutral. The detector supplies the position even with the webcam panel closed. With no fresh, unambiguous position, the lamp uses its screen-facing greeting.
 
