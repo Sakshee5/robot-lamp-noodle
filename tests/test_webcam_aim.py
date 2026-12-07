@@ -150,7 +150,7 @@ class AimTest(TestCase):
         repeat = self.aim(x=.8, y=.2, aspect=1.5)
         self.assertEqual((repeat["status"], repeat["duration_s"]), ("SUCCESS", 0))
         self.assertEqual(self.runtime.state()["joints_deg"], pose)
-        self.now += 6
+        self.now += 60.001
         self.assertEqual(self.runtime.state()["motion"], "idle_shift")
         self.assertIsNone(self.runtime.state()["aim_target"])
 

@@ -308,7 +308,7 @@ class VoiceTest(TestCase):
             voice = self.start_voice()
             detector = self.runtime.run_behavior("detect_person")
             self.runtime.run_behavior("idle_motion")
-            self.now += 5
+            self.now += 60
             self.assertEqual(self.runtime.state()["motion"], "idle_shift")
             drain.return_value = [monotonic()]
             self.runtime.state()
