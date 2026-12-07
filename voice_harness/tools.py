@@ -2,6 +2,7 @@
 
 import json
 from queue import Empty, Queue
+from time import monotonic
 from uuid import uuid4
 
 from contracts.action_schema import fields, validate
@@ -19,11 +20,23 @@ class LampTools:
                 "parameters": fields({"run_id": {"type": "string"}}, required=("run_id",)),
                 "description": "Stop a follow_object run started in this conversation. Use its run_id.",
             }
+        self.user_spoke_at = self.interaction_at = 0.0
+        self.output_transcript_at = 0.0
         self.pending = {}
         self.seen = set()
         self.requests = Queue(maxsize=32)
         self.replies = Queue(maxsize=256)
         self.watching = {}
+
+    def observe_voice(self, event):
+        kind = event["type"]
+        now = monotonic()
+        if kind == "session.input_transcript.delta" and event.get("delta", "").strip():
+            self.user_spoke_at = self.interaction_at = now
+        elif kind == "session.output_transcript.delta" and event.get("delta", "").strip():
+            self.output_transcript_at = now
+            if self.user_spoke_at and now - self.user_spoke_at < 120:
+                self.interaction_at = now
 
     def observe(self, envelope):
         # Only a completed delegation can actuate the robot. Partial and failed
@@ -62,7 +75,7 @@ class LampTools:
         receipt = {key: run[key] for key in ("run_id", "action", "arguments", "status", "message", "error")}
         if run["arguments"].get("name") in ("locate_face", "locate_object") and "result" in run:
             receipt["target"] = run["result"]
-        if run["arguments"].get("name") == "follow_object" and "result" in run:
+        if run["arguments"].get("name") in ("follow_object", "sleep") and "result" in run:
             receipt["result"] = run["result"]
         return receipt
 

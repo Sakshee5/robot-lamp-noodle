@@ -85,7 +85,8 @@ class RuntimeRequestHandler(BaseHTTPRequestHandler):
         prefix = f"{API_PREFIX}/actions/"
         path = urlsplit(self.path).path
         action = path.removeprefix(prefix)
-        if not path.startswith(prefix) or action not in self.server.runtime.actions:
+        wake = path == f"{API_PREFIX}/wake" and hasattr(self.server.runtime, "wake")
+        if not wake and (not path.startswith(prefix) or action not in self.server.runtime.actions):
             return self.json(404, {"error": "Unknown action"})
         if self.headers.get_content_type() != "application/json":
             return self.json(415, {"error": "Send application/json"})
@@ -94,6 +95,10 @@ class RuntimeRequestHandler(BaseHTTPRequestHandler):
             if not 0 < size <= 16384:
                 raise ValueError("Send a JSON object of 1 to 16384 bytes")
             arguments = json.loads(self.rfile.read(size))
+            if wake:
+                if arguments != {}:
+                    raise ValueError("Wake up takes an empty object")
+                return self.json(200, self.server.runtime.wake())
             result = self.server.runtime.execute(action, arguments)
         except KeyError:
             return self.json(404, {"error": "Unknown run"})

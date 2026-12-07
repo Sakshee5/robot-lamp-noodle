@@ -24,6 +24,7 @@ BUILTIN_BEHAVIORS = {
     "dance_uptown_funk": Behavior("dance_uptown_funk", requires=MOTION_AND_LIGHT, optional_borrow=(BODY_MOTION, AUDIO_OUTPUT)),
     "detect_objects": Behavior("detect_objects", requires=CAMERA, continuous=True),
     "detect_person": Behavior("detect_person", requires=CAMERA, continuous=True, emits=("face_alert",)),
+    "dim": Behavior("dim", requires=LIGHT),
     "droop": Behavior("droop", requires=MOTION),
     "excited": Behavior("excited", requires=MOTION),
     "follow_object": Behavior("follow_object", requires={**CAMERA, **MOTION}, continuous=True, lends=(BODY_MOTION,)),

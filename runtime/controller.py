@@ -2,7 +2,6 @@
 
 import logging
 from collections import OrderedDict
-from contextlib import ExitStack
 from copy import deepcopy
 from functools import partial
 from math import inf, nextafter
@@ -21,7 +20,7 @@ from .resources import HandoffRollbackError, ResourceBoard
 class Runtime:
     history_limit = 256
 
-    def __init__(self, profile: RobotProfile):
+    def __init__(self, profile: RobotProfile, *, start_devices=True):
         self.profile = profile
         self.actions = profile.action_catalog()
         self._activity = RunActivity()
@@ -41,13 +40,40 @@ class Runtime:
                 self._event_starts.setdefault(event, []).append((name, arguments))
             if policy.schedule:
                 self._schedules[name] = (now + policy.schedule.every_s, policy.schedule)
-        with ExitStack() as sessions:
-            for resource, open_session in profile.device_sessions:
+        self._sessions = {}
+        self._device_close_errors = {}
+        if start_devices:
+            self._open_devices()
+
+    def _open_devices(self):
+        try:
+            for resource, factory in self.profile.device_sessions:
+                if resource in self._sessions:
+                    continue
                 try:
-                    sessions.enter_context(open_session())
-                except (OSError, RuntimeError) as exc:
+                    session = factory()
+                    session.__enter__()
+                except (OSError, RuntimeError, ValueError) as exc:
                     logging.getLogger(__name__).warning("%s unavailable at startup: %s", resource, exc)
-            self._sessions = sessions.pop_all()
+                else:
+                    self._sessions[resource] = session
+                    self._device_close_errors.pop(resource, None)
+        except BaseException:
+            self._close_devices()
+            raise
+
+    def _close_devices(self, *, keep=()):
+        for resource in reversed(tuple(self._sessions)):
+            if resource in keep:
+                continue
+            try:
+                self._sessions.pop(resource).__exit__(None, None, None)
+            except Exception as exc:
+                # Exiting a generator context twice cannot retry a failed driver close.
+                self._device_close_errors[resource] = exception_reason(exc)
+        if self._device_close_errors:
+            errors = [f"{key}: {reason}" for key, reason in self._device_close_errors.items()]
+            raise RuntimeError("Device shutdown failed: " + ", ".join(errors))
 
     def close(self):
         with self._lock:
@@ -57,7 +83,7 @@ class Runtime:
             try:
                 self._cancel_all("during runtime shutdown")
             finally:
-                self._sessions.close()
+                self._close_devices()
 
     def _record_observations(self, run):
         for kind, drain in run.binding.observations.items():
@@ -131,13 +157,16 @@ class Runtime:
     def launch(self):
         """Submit the profile's launch rules once, after the host is ready."""
         with self._lock:
-            if self._closed:
-                raise ValueError("Runtime is closed")
-            if self._launched:
-                return []
-            self._launched = True
-            return [self._start("run_behavior", {"name": name, "arguments": arguments}, trigger="launch")
-                    for name, arguments in self.profile.startup_behaviors if self._active_behavior(name) is None]
+            return self._launch()
+
+    def _launch(self):
+        if self._closed:
+            raise ValueError("Runtime is closed")
+        if self._launched:
+            return []
+        self._launched = True
+        return [self._start("run_behavior", {"name": name, "arguments": arguments}, trigger="launch")
+                for name, arguments in self.profile.startup_behaviors if self._active_behavior(name) is None]
 
     def _archive(self, run):
         self._active.pop(run.run_id, None)

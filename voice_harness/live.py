@@ -90,6 +90,8 @@ async def converse(audio, tools, key, connected):
                     audio.play(base64.b64decode(event["delta"], validate=True))
                 elif kind == "response.event":
                     tools.observe(event)
+                else:
+                    tools.observe_voice(event)
             raise RuntimeError("GPT-Live disconnected before ending the session")
 
         tasks = [asyncio.create_task(transmit()), asyncio.create_task(receive())]

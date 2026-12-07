@@ -20,6 +20,7 @@ export function createAimPanel(render) {
 
   function update(next) {
     state = next;
+    if (state.sleep?.asleep && feed) closeFeed('Webcam off');
     const beam = render(state, aspect);
     place(spot, state.led.brightness > 0 ? beam : null);
     spot.style.setProperty('--beam-color', state.led.color);

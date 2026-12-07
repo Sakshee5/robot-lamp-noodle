@@ -52,9 +52,9 @@ dd { margin: 0; text-align: right; }
   aside { border-left: 0; border-top: 1px solid var(--line); }
 }
 
-#aim-panel { margin-bottom: 26px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
-#aim-panel button { border: 1px solid #53656b; border-radius: 5px; padding: 5px 10px; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
-.aim-hint, #aim-status, .aim-key { color: var(--muted); font-size: 12px; }
+#aim-panel, #sleep-panel { margin-bottom: 26px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+#aim-panel button, #wake { border: 1px solid #53656b; border-radius: 5px; padding: 5px 10px; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+.aim-hint, #aim-status, .aim-key, #sleep-status { color: var(--muted); font-size: 12px; }
 .aim-hint { margin: 9px 0 13px; }
 #aim-plane { position: relative; overflow: hidden; aspect-ratio: 4/3; border-radius: 6px; cursor: crosshair;
   background-color: #111b20; background-image: linear-gradient(#253137 1px, transparent 1px), linear-gradient(90deg, #253137 1px, transparent 1px); background-size: 10% 10%; }

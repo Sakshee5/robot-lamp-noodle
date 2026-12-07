@@ -102,3 +102,9 @@ To enable face detection too, omit `--camera none`. The default Linux webcam is 
 | Trace a run through the code or add a robot adapter | [Runtime architecture](docs/architecture.md) |
 
 To run the tests from the project root, use `.venv/bin/python -m unittest discover -s tests -v`.
+
+## Naps and bedtime
+
+Ask Noodle to “take a nap for 15 minutes” or “give us privacy.” Without a duration, privacy lasts until someone presses **Wake up** in the simulator. Noodle also sleeps from 11 pm to 7 am in the runtime host’s local time. A timer that expires during bedtime waits for morning. Explicit privacy survives morning and a runtime restart.
+
+Sleep ends the webcam preview, closes Noodle’s camera and microphone streams, and runs the shade droop and light fade together. For a voice request, the speaker stays open for the voice session’s generated acknowledgment. A timed or morning wake restores the prior light setting and asks the enabled voice session to greet the room. You can wake early at any time. During bedtime, ten minutes without conversation or deliberate lamp control puts Noodle back to sleep. Keeping the viewer open or walking past the camera does not extend that interval.

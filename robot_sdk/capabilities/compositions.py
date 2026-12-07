@@ -88,6 +88,10 @@ def pulse(start):
     return [(0.55, {"brightness": 0}), (0.8, {"brightness": 1}), (0.55, start)]
 
 
+def dim(start):
+    return [(1.4, {"brightness": 0})]
+
+
 def blink(start):
     low, high = {"brightness": 0}, {"brightness": 1}
     return [(0, low), (0.18, low), (0, high), (0.18, high), (0, start)]
@@ -111,6 +115,7 @@ GESTURES = {item.name: item for item in (
 )}
 
 LIGHT_EFFECTS = {item.name: item for item in (
+    Composition("dim", {Output.LIGHT: dim}, description="Fade the bulb to dark and hold it there."),
     Composition("blink", {Output.LIGHT: blink}, description="Flash off and on, then restore the starting brightness."),
     Composition("pulse", {Output.LIGHT: pulse}, description="Fade to dark, up to full, then back to the starting brightness."),
 )}

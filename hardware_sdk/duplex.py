@@ -1,6 +1,7 @@
 """One live conversation on the robot's existing PortAudio streams."""
 
 from collections import deque
+from time import monotonic
 
 import numpy as np
 
@@ -34,11 +35,16 @@ class DuplexAudio:
         self.input = deque(maxlen=25)
         self.output = deque()
         self.queued_samples = 0
+        self.output_only = False
+        self.rendered_samples = 0
+        self.last_farewell_sample = 0
+        self.farewell_audible_until = None
         self.to_live = Resampler(microphone.sample_rate, self.sample_rate)
         self.to_speaker = Resampler(self.sample_rate, speaker.sample_rate)
 
     def check(self):
-        self.microphone.check()
+        if not self.output_only:
+            self.microphone.check()
         self.speaker.check()
 
     def open(self):
@@ -61,6 +67,19 @@ class DuplexAudio:
             elif self.speaker.operation is self:
                 self.speaker.operation = None
 
+    def stop_input(self):
+        with self.microphone.lock:
+            self.output_only = True
+            self.input.clear()
+            if self.microphone.operation is self:
+                self.microphone.operation = None
+
+    def farewell_quiet(self, quiet_s):
+        with self.speaker.lock:
+            return (self.farewell_audible_until is not None
+                    and self.rendered_samples >= self.last_farewell_sample
+                    and monotonic() >= self.farewell_audible_until + quiet_s)
+
     def close(self):
         self.microphone.cancel(self)
         self.set_playback(False)
@@ -72,6 +91,9 @@ class DuplexAudio:
 
     def take_input(self):
         with self.microphone.lock:
+            if self.output_only:
+                # GPT-Live advances on an audio clock. Supply 10 ms of synthetic silence.
+                return bytes(self.sample_rate // 100 * 2)
             data = b"".join(self.input)
             self.input.clear()
         if data:
@@ -90,6 +112,13 @@ class DuplexAudio:
             if len(chunk):
                 self.output.append(chunk)
                 self.queued_samples += len(chunk)
+                # Live sends silence between words and after the turn. Locate the
+                # last audible sample in the output timeline, including queued PCM.
+                if self.output_only:
+                    voiced = np.flatnonzero(np.abs(chunk) > .002)
+                    if len(voiced):
+                        self.last_farewell_sample = (self.rendered_samples + self.queued_samples
+                                                     - len(chunk) + int(voiced[-1]) + 1)
 
     def render(self, output, frames, timing):
         offset = 0
@@ -103,3 +132,9 @@ class DuplexAudio:
                 self.output.popleft()
             else:
                 self.output[0] = chunk[count:]
+        end = self.rendered_samples + offset
+        if self.rendered_samples < self.last_farewell_sample <= end:
+            delay = timing.outputBufferDacTime - timing.currentTime if timing is not None else 0.0
+            count = self.last_farewell_sample - self.rendered_samples
+            self.farewell_audible_until = monotonic() + delay + count / self.speaker.sample_rate
+        self.rendered_samples = end

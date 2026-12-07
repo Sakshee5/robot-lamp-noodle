@@ -3,6 +3,7 @@ import base64
 import json
 import os
 from dataclasses import replace
+from datetime import datetime
 from queue import Empty, Queue
 from threading import Event
 from time import monotonic, sleep
@@ -16,6 +17,8 @@ from hardware_sdk.duplex import DuplexAudio, Resampler
 from perception.face_detection import FaceDetector
 from perception.object_tracks import Box, ObjectTracks
 from robot_profiles.lamp import lamp_profile
+from robot_profiles.lamp_runtime import LampRuntime
+from robot_profiles.sleep import LampSleep
 from robot_sdk import Lamp
 from runtime import Runtime
 from runtime.triggers import StartPolicy
@@ -147,6 +150,65 @@ class VoiceTest(TestCase):
     def send_audio(self):
         pcm = np.full(480, 1000, dtype="<i2").tobytes()
         self.wire.incoming.put({"type": "session.output_audio.delta", "delta": base64.b64encode(pcm).decode()})
+
+    def start_sleep_runtime(self, hour):
+        self.runtime.close()
+        self.mic.reset_mock()
+        self.speaker.reset_mock()
+        start = datetime(2026, 12, 7, hour).timestamp()
+        sleep_policy = LampSleep(wall_clock=lambda: start + self.now)
+        profile = lamp_profile(Lamp(lambda: self.now), hardware=MediaDevices(camera=None), sleep=sleep_policy)
+        self.runtime = LampRuntime(profile, sleep_policy)
+        self.addCleanup(self.runtime.close)
+        self.runtime.launch()
+        return sleep_policy
+
+    def test_voice_nap_closes_mic_during_reply_and_timer_starts_new_voice_session(self):
+        policy = self.start_sleep_runtime(12)
+        self.event("session.start")
+        self.wire.tool("nap", "run_behavior", {"name": "sleep", "arguments": {"minutes": 15}})
+        result = json.loads(self.event("response.item.create")["item"]["output"])
+        self.assertEqual(result["result"]["wake_at"], policy.wall_clock() + 900)
+        self.mic.return_value.close.assert_called_once()
+        self.speaker.return_value.close.assert_not_called()
+        self.assertFalse(any(policy.voice.audio.take_input()))
+        self.wire.incoming.put({"type": "session.output_transcript.delta", "delta": "generated farewell"})
+        self.send_audio()
+        self.until(lambda: np.any(self.render()))
+        voice = policy.voice
+        self.assertFalse(voice.farewell_finished())
+        # Even after its transcript arrives the tail of the PCM must reach the speaker.
+        with patch("voice_harness.session.monotonic", return_value=monotonic() + 3), \
+                patch("hardware_sdk.duplex.monotonic", return_value=monotonic() + 3):
+            self.assertFalse(voice.farewell_finished())
+        while np.any(self.render()):
+            pass
+        with patch("voice_harness.session.monotonic", return_value=monotonic() + 3), \
+                patch("hardware_sdk.duplex.monotonic", return_value=monotonic() + 3):
+            self.runtime.state()
+        self.assertIsNone(policy.voice)
+        self.speaker.return_value.close.assert_called_once()
+        self.now = 900
+        self.assertEqual(json.loads(self.event("session.commentary.append")["content"]),
+                         {"event": "woke_up", "reason": "timer"})
+        self.assertFalse(self.runtime.state()["sleep"]["asleep"])
+        self.assertEqual(self.connect.call_count, 2)
+
+    def test_night_conversation_extends_wake_and_morning_notifies_voice(self):
+        policy = self.start_sleep_runtime(2)
+        self.assertIsNone(policy.voice)
+        self.runtime.wake()
+        self.event("session.start")
+        self.now = 599
+        self.wire.incoming.put({"type": "session.input_transcript.delta", "delta": "Hello"})
+        self.until(lambda: policy.voice.last_interaction)
+        self.now += 599
+        self.assertFalse(self.runtime.state()["sleep"]["asleep"])
+        self.now += 1
+        self.assertTrue(self.runtime.state()["sleep"]["asleep"])
+        self.now = 5 * 3600
+        self.assertEqual(json.loads(self.event("session.commentary.append")["content"]),
+                         {"event": "woke_up", "reason": "bedtime"})
 
     def test_face_encounter_reaches_current_conversation_once_while_camera_is_shared(self):
         self.runtime.close()
@@ -570,7 +632,7 @@ class VoiceTest(TestCase):
         light = ("set_light", {"brightness": 0.4})
         nod = ("nod", {})
 
-        def profile_with_startup(hardware, visual_grounding, object_model):
+        def profile_with_startup(hardware, visual_grounding, object_model, sleep):
             profile = lamp_profile(hardware=hardware, visual_grounding=visual_grounding, object_model=object_model)
             return replace(profile, starts={"set_light": StartPolicy(launch=light[1]), **profile.starts,
                                             "nod": StartPolicy(launch={})})
@@ -585,7 +647,7 @@ class VoiceTest(TestCase):
                                     (["--microphone", "none"], [light, idle, detect, nod])]:
             with self.subTest(arguments=arguments), patch("runtime.__main__.DEFAULT_MODEL", is_file=lambda: False), \
                     patch("runtime.__main__.RuntimeServer") as server, \
-                    patch("runtime.__main__.Runtime") as make_runtime, patch("builtins.print"), \
+                    patch("runtime.__main__.LampRuntime") as make_runtime, patch("builtins.print"), \
                     patch.dict("runtime.__main__.PROFILES", test_robot=(profile_with_startup, lambda: model)), \
                     patch("sys.argv", ["runtime", "--profile", "test_robot", *arguments]), \
                     patch("runtime.__main__.logging"), patch("signal.signal"):

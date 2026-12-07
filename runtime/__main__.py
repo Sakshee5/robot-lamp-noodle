@@ -9,7 +9,8 @@ from api.static_files import URDF_LOADER_DIR
 from hardware_sdk import MediaDevices
 from perception.object_detection import DEFAULT_MODEL
 from robot_profiles.lamp import lamp_profile, lamp_viewer_model
-from runtime import Runtime
+from robot_profiles.lamp_runtime import LampRuntime
+from robot_profiles.sleep import LampSleep
 from runtime.triggers import StartPolicy
 
 PROFILES = {"lamp": (lamp_profile, lamp_viewer_model)}
@@ -41,12 +42,14 @@ def main():
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         make_profile, make_viewer_model = PROFILES[args.profile]
-        profile = make_profile(hardware=devices, visual_grounding=args.visual_grounding, object_model=args.object_model)
+        sleep = LampSleep.local()
+        profile = make_profile(sleep=sleep, hardware=devices, visual_grounding=args.visual_grounding,
+                               object_model=args.object_model)
         viewer_model = make_viewer_model()
         if args.no_voice and "voice_session" in profile.behaviors:
             policy = StartPolicy(explicit=profile.start_policy("voice_session").explicit)
             profile = replace(profile, starts={**profile.starts, "voice_session": policy})
-        with RuntimeServer(("127.0.0.1", args.port), Runtime(profile), viewer_model,
+        with RuntimeServer(("127.0.0.1", args.port), LampRuntime(profile, sleep), viewer_model,
                            latest_frame=devices.latest_camera_frame if devices.camera else None) as server:
             print(f"{args.profile} runtime and API at http://127.0.0.1:{server.server_port}", flush=True)
             for run in server.runtime.launch():

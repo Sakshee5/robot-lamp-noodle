@@ -16,7 +16,7 @@ from perception.object_detection import ObjectDetector
 from robot_sdk import Lamp
 from robot_sdk.lamp_model import ARM, LAMP_URDF, VIEW_POSITION, VIEW_TARGET, load_joints
 from runtime.behaviors.catalog import BUILTIN_BEHAVIORS
-from runtime.behaviors.definition import supported_behaviors
+from runtime.behaviors.definition import Behavior, supported_behaviors
 from runtime.bindings.soundtrack import with_soundtrack
 from runtime.profile import RobotProfile, behavior_parameters
 from runtime.triggers import StartPolicy, policy_for
@@ -47,10 +47,14 @@ def lamp_viewer_model(webcam=WEBCAM):
 
 
 def lamp_profile(lamp=None, *, hardware=_DEFAULT_HARDWARE, repertoire=BUILTIN_BEHAVIORS, starts=None,
-                 visual_grounding=False, webcam=WEBCAM, object_model=None):
+                 visual_grounding=False, webcam=WEBCAM, object_model=None, sleep=None):
     lamp = Lamp() if lamp is None else lamp
     adapter = HardwareAdapter.from_hardware(MediaDevices() if hardware is _DEFAULT_HARDWARE else hardware)
     bindings = lamp_bindings(lamp)
+    if sleep is not None:
+        repertoire = {**repertoire, "sleep": Behavior("sleep", requires={}, continuous=True,
+                                                     start_modes=("explicit", "schedule"))}
+        bindings["sleep"] = sleep.binding()
     resources = dict.fromkeys(resource for binding in bindings.values() for resource in binding.claims)
     resources.update(dict.fromkeys(adapter.resources))
     player = None
@@ -101,13 +105,15 @@ def lamp_profile(lamp=None, *, hardware=_DEFAULT_HARDWARE, repertoire=BUILTIN_BE
         if "voice_session" in bindings:
             raise ValueError("Duplicate capability in lamp profile: voice_session")
         voice_capabilities = {*lamp.capabilities, "locate_face", "locate_object", "follow_object"}
+        if sleep is not None:
+            voice_capabilities.add("sleep")
         if visual_grounding:
             voice_capabilities.add("capture_frame")
         voice_repertoire = {name: spec for name, spec in repertoire.items()
                            if spec.capability in voice_capabilities and policy_for(name, spec, policies).explicit}
         available = supported_behaviors(voice_repertoire, bindings, resources, resource_map=mapping)
         tools = behavior_parameters(available, bindings) if available else None
-        bindings["voice_session"] = voice_binding(adapter.voice_audio, tools)
+        bindings["voice_session"] = voice_binding(adapter.voice_audio, tools, sleep=sleep)
 
     behaviors = supported_behaviors(repertoire, bindings, resources, resource_map=mapping)
     starts = {name: policy for name, policy in policies.items() if name in behaviors}

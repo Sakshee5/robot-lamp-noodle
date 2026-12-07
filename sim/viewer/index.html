@@ -19,6 +19,10 @@
       <footer><span id="motion">Loading model</span><span id="light"></span></footer>
     </section>
     <aside aria-label="Runtime dashboard">
+      <section id="sleep-panel" hidden aria-label="Lamp sleep">
+        <div class="panel-heading"><h2>Asleep</h2><button id="wake">Wake up</button></div>
+        <p id="sleep-status" role="status"></p>
+      </section>
       <section id="aim-panel" aria-labelledby="aim-title">
         <div class="panel-heading"><h2 id="aim-title">Aim the light</h2><button id="webcam-toggle">Show webcam</button></div>
         <p class="aim-hint">Click a spot to aim. Use the arrow keys to fine-tune.</p>
