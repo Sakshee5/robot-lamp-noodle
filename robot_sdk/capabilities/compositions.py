@@ -1,6 +1,6 @@
 """Composed lamp capabilities built from timed motion and brightness targets."""
 
-from ..lamp_model import NEUTRAL_POSE_DEG, face_viewer_pose
+from ..lamp_model import NEUTRAL_POSE_DEG
 from .dance_scores import STAYIN_ALIVE, UPTOWN_FUNK
 from .gangnam import gangnam_bounce, gangnam_lights
 from .definitions import Composition, Output
@@ -22,13 +22,15 @@ def neutral(start):
     return [(0, NEUTRAL_POSE_DEG)]
 
 
-def look_at_screen(start):
-    screen = face_viewer_pose()
-    return [(0.85, screen), (0.35, screen), (0.75, screen), (0.85, NEUTRAL_POSE_DEG)]
+def greeting(pose):
+    def look_and_return(start):
+        return [(0.85, pose), (0.35, pose), (0.75, pose), (0.85, NEUTRAL_POSE_DEG)]
 
+    def blink_hello(start):
+        return [(0.07, {"brightness": 0}), (0.16, {"brightness": 0}), (0.10, start)]
 
-def greeting_blink(start):
-    return [(0.07, {"brightness": 0}), (0.16, {"brightness": 0}), (0.10, start)]
+    return Composition("greet_person", {Output.MOTION: look_and_return, Output.LIGHT: blink_hello},
+                       light_after_motion_beats=2)
 
 
 def droop(start):
@@ -95,8 +97,6 @@ GESTURES = {item.name: item for item in (
     Composition("nod", {Output.MOTION: nod}, description="Dip the shade and lift it back in acknowledgment."),
     Composition("stand", {Output.MOTION: stand}, description="Straighten up and hold the upright pose."),
     Composition("neutral", {Output.MOTION: neutral}, description="Return to the resting pose and hold it."),
-    Composition("greet_person", {Output.MOTION: look_at_screen, Output.LIGHT: greeting_blink},
-                light_after_motion_beats=2, description="Face the viewer, blink a hello, then settle at rest."),
     Composition("droop", {Output.MOTION: droop}, description="Lower the shade into a slouch and hold it."),
     Composition("spin", {Output.MOTION: spin}, description="Move to neutral, sweep the base left and right, then return to neutral.",
                 motion_phases=((0, "neutral"), (1, "sweep"))),

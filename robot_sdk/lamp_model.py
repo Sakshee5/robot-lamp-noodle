@@ -12,6 +12,33 @@ VIEW_POSITION = (-0.99, 1.95, 1.02)
 VIEW_TARGET = (-0.03, 0, 0.35)
 
 
+@dataclass(frozen=True)
+class ArmGeometry:
+    lower: float
+    upper: float
+    upright_head_z: float
+    emitter_offset: float
+
+
+def _arm_geometry():
+    """Link distances in meters in the model's pitch plane."""
+    model = ElementTree.parse(LAMP_URDF)
+
+    def offset(joint, axis=2):
+        origin = model.find(f"joint[@name='{joint}']/origin")
+        return float(origin.attrib["xyz"].split()[axis])
+
+    # The neck yaw joint rotates around Z, so its axial extension adds to the upper arm.
+    lower = offset("elbow_pitch_joint")
+    upper = offset("neck_yaw_joint") + offset("head_pitch_joint")
+    head_z = offset("base_yaw_joint") + offset("shoulder_pitch_joint") + lower + upper
+    emitter = offset("lamp_head_fixed_joint", 0) + offset("light_emitter_fixed_joint", 0)
+    return ArmGeometry(lower, upper, head_z, emitter)
+
+
+ARM = _arm_geometry()
+
+
 def face_viewer_pose():
     # Orthographic sight lines are parallel. Aim along the outward screen normal.
     x, y, z = (eye - target for eye, target in zip(VIEW_POSITION, VIEW_TARGET))

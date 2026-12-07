@@ -34,8 +34,8 @@ def lamp_bindings(lamp):
     if "idle_shift" in bindings:
         bindings["idle_motion"] = replace(
             bindings["idle_shift"],
-            description="After five seconds of free motion, alternate movement and rest "
-                        "for independently chosen intervals of 1 to 30 seconds.",
+            description="After a minute of free motion, move for 5 to 10 seconds, "
+                        "then rest for 30 to 60 seconds and repeat.",
             start=lambda arguments, start_at: lamp.play_idle_window(arguments["duration_s"], start_at=start_at))
     return bindings
 

@@ -6,7 +6,8 @@ from dataclasses import dataclass
 from contracts.action_schema import fields
 from contracts.resource_names import AUDIO_INPUT, AUDIO_OUTPUT, CAMERA_RGB
 from hardware_sdk import DeviceCapability, MediaDevices
-from perception.face_detection import FaceDetector
+from hardware_sdk.camera import Snapshot
+from perception.face_detection import FaceClassifier
 from runtime.bindings import Binding
 from runtime.resources import Access
 
@@ -70,8 +71,25 @@ class HardwareAdapter:
                    latest_frame=hardware.latest_camera_frame if hardware.camera is not None else None)
 
 
-def detection_binding(latest_frame):
-    detector = FaceDetector(latest_frame)
+def webcam_bindings(latest_frame, capture_binding):
+    def start_preview(arguments, start_at):
+        latest_frame()
+
+    def locate(frame):
+        return Snapshot(FaceClassifier().face_target(frame))
+
+    bindings = {"preview_camera": Binding("Show the host webcam in the simulator.", fields({}),
+                                         {CAMERA_RGB: Access.READ}, start_preview, lambda state: True, lambda: None)}
+    if capture_binding is not None:
+        face = DeviceCapability("locate_face", CAMERA_RGB,
+                                "Return the center of a single frontal face as normalized webcam x, y "
+                                "and aspect (frame width / height).",
+                                fields({}), locate, shared_read=True, checks=capture_binding.checks)
+        bindings["locate_face"] = bind_device_capability(face)
+    return bindings
+
+
+def detection_binding(detector):
     return Binding("Watch for a person facing the camera.", fields({}), {CAMERA_RGB: Access.READ},
                    start=lambda arguments, start_at: detector.start(), active=lambda state: detector.active(),
                    cancel=detector.close, observations={"face_alert": detector.drain_alert_times})

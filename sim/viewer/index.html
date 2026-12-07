@@ -19,6 +19,18 @@
       <footer><span id="motion">Loading model</span><span id="light"></span></footer>
     </section>
     <aside aria-label="Runtime dashboard">
+      <section id="aim-panel" aria-labelledby="aim-title">
+        <div class="panel-heading"><h2 id="aim-title">Aim the light</h2><button id="webcam-toggle">Show webcam</button></div>
+        <p class="aim-hint">Click a spot to aim. Use the arrow keys to fine-tune.</p>
+        <div id="aim-plane" role="button" tabindex="0" aria-label="Aim pad. Click a spot, or press Enter to aim at center and use arrow keys to adjust.">
+          <img id="webcam-frame" alt="Live host webcam" hidden>
+          <span id="beam-spot" hidden></span><span id="aim-marker" hidden></span>
+        </div>
+        <div class="aim-controls">
+          <span class="aim-key"><i></i> Beam center</span><span id="aim-state" hidden></span>
+        </div>
+        <p id="aim-status" role="status">Aim pad · Webcam off</p>
+      </section>
       <div class="panel-heading"><h2>Resources</h2><span id="activity-status" class="status" role="status">Connecting</span></div>
       <dl id="resources"></dl>
       <section class="trace-section" aria-labelledby="trace-title">

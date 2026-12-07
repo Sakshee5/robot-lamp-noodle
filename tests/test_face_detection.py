@@ -45,14 +45,25 @@ class EncounterTest(TestCase):
 
     def test_bundled_cascades_load_and_blank_frame_has_no_face(self):
         classifier = FaceClassifier()
-        self.assertEqual(classifier.classify(np.zeros((480, 640, 3), np.uint8), True), (False, False))
+        self.assertEqual(classifier.classify(np.zeros((480, 640, 3), np.uint8), True), ([], False))
         with patch.object(classifier, "frontal") as frontal, patch.object(classifier, "profile") as profile:
             frontal.detectMultiScale.return_value = []
             profile.detectMultiScale.side_effect = [[], [(1, 2, 30, 30)]]
-            self.assertEqual(classifier.classify(np.zeros((80, 60, 3), np.uint8), True), (False, True))
+            self.assertEqual(classifier.classify(np.zeros((80, 60, 3), np.uint8), True), ([], True))
 
 
 class DetectorRunTest(TestCase):
+    def test_latest_target_expires_and_clears_on_close(self):
+        detector = FaceDetector(lambda: None)
+        target = {"x": .75, "y": .25, "aspect": 4/3}
+        detector.face_sample = (10, target)
+        with patch("perception.face_detection.monotonic", return_value=10.2):
+            self.assertEqual(detector.latest_target(), target)
+        with patch("perception.face_detection.monotonic", return_value=12):
+            self.assertIsNone(detector.latest_target())
+        detector.close()
+        self.assertIsNone(detector.face_sample)
+
     def test_final_observations_are_traced_with_frame_times_before_cancellation(self):
         devices = MediaDevices(microphone=None, speaker=None)
         frame_time, wall_time = monotonic(), time()

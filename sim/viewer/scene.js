@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {projectBeam} from './beam.js';
 import URDFLoader from '/vendor/urdf-loader/URDFLoader.js';
 
 export async function createScene(canvas, model) {
@@ -50,6 +51,9 @@ export async function createScene(canvas, model) {
   beam.target.position.set(1, 0, 0);
   emitter.add(beam, beam.target);
 
+  const origin = new THREE.Vector3();
+  const direction = new THREE.Vector3();
+
   function draw() { renderer.render(scene, camera); }
   function resize() {
     const aspect = canvas.clientWidth / canvas.clientHeight;
@@ -66,7 +70,7 @@ export async function createScene(canvas, model) {
   new ResizeObserver(resize).observe(canvas);
   resize();
 
-  return state => {
+  return (state, aspect) => {
     for (const [name, degrees] of Object.entries(state.joints_deg)) {
       robot.setJointValue(model.joints[name], THREE.MathUtils.degToRad(degrees));
     }
@@ -79,5 +83,9 @@ export async function createScene(canvas, model) {
       material.emissiveIntensity = brightness * 1.4;
     }
     draw();
+    if (!model.webcam) return null;
+    emitter.getWorldPosition(origin);
+    direction.set(1, 0, 0).transformDirection(emitter.matrixWorld);
+    return projectBeam(origin, direction, model.webcam, aspect);
   };
 }

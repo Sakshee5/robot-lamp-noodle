@@ -9,6 +9,7 @@ I’m building Noodle (a lamp with a loosey-goosey neck practically names itself
 - **It already has utility and a space at home.** A lamp provides directed light and fits naturally in a home.
 - **The neck and light can express a lot.** The same motion that aims the beam can nod, perk up, or droop. Pairing movement with blinks, pulses, or changes in brightness gives a lamp character.
 - **A fixed base makes for a manageable first robot.** The neck has enough movement to explore aiming, gesture, and character. A second arm, adjustable height, or wheels can extend what the lamp can do later.
+- **The computer that runs Noodle can sit on the desk.** For a physical robot, a laptop or Jetson Orin can be placed on the same desk for processing.
 - **It’s easy to prototype in simulation.** Open-source lamp designs provide a starting point for the body. The browser simulator can use a laptop’s webcam, microphone, and speakers to try out interactions before the hardware is built.
 
 ## How HRI makes directed light more useful

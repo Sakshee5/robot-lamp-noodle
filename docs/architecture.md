@@ -60,9 +60,15 @@ A session keeps the physical device ready between commands. A claim grants one r
 | `audio.input` | A mono PortAudio input stream is open. Its callback discards idle samples. | `record_audio` returns a 16 kHz PCM WAV. A voice run streams microphone samples even while a dance owns the speaker. [Audio driver](../hardware_sdk/audio.py) |
 | `audio.output` | One PortAudio output stream supplies silence while idle. | `speak` synthesizes a local WAV with Flite. Speech, dance clips, and GPT-Live playback use the same output callback. [Speech synthesis](../hardware_sdk/speech.py) · [Audio driver](../hardware_sdk/audio.py) |
 
-The `idle_motion` run waits for five seconds of free motion, then takes a yieldable write claim. Each movement window and each rest gets an independent integer draw from 1 through 30 seconds. The SDK fits motion to the window and settles at its starting pose. The runtime releases the claim for the rest. A foreground release starts a fresh five-second eligibility wait. The activity stream records acquisition, rest, and interruption under the same run ID.
+The `idle_motion` run waits for one minute of free motion, then takes a yieldable write claim. The runtime independently draws whole-second durations of 5–10 seconds for movement and 30–60 seconds for rest. The SDK fits motion to the window and settles at its starting pose. The runtime releases the claim for the rest. A foreground release starts a fresh one-minute eligibility wait. The activity stream records acquisition, rest, and interruption under the same run ID.
 
 Successful frame and recording payloads are attached to their run as `result.mime_type` and `result.data_base64`. The viewer's state stream carries pose, light, and active visual tracks. [Run snapshots](../runtime/run.py) · [Viewer](../sim/viewer/main.js)
+
+## How a webcam target becomes a joint pose
+
+A click supplies an image point with `x` and `y` measured from 0 to 1 starting at the top left. The accompanying `aspect` is the frame width divided by its height. A targeted greeting uses the center of the detected face box in those same coordinates. The lamp profile supplies the fixed webcam position, field of view, and working distance. The adapter uses them to project the image point onto the working plane and passes the resulting position to the lamp SDK in meters relative to the lamp base. [Lamp profile](../robot_profiles/lamp.py) · [Webcam adapter](../adapters/webcam_aim.py)
+
+The SDK chooses a base, shoulder, and elbow pose, then uses the arm geometry to calculate the neck and head angles that point the shade at the target. A future RGB-D adapter could use the measured depth at the selected pixel and the calibrated camera pose to supply the same base-relative target. For a head-mounted camera, that pose depends on the joint angles when the frame was captured. [Pointing solver](../robot_sdk/aiming.py) · [Aiming behavior](behaviors.md)
 
 ## How a greeting runs
 

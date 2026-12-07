@@ -51,3 +51,21 @@ dd { margin: 0; text-align: right; }
   .stage { height: 43dvh; min-height: 235px; }
   aside { border-left: 0; border-top: 1px solid var(--line); }
 }
+
+#aim-panel { margin-bottom: 26px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+#aim-panel button { border: 1px solid #53656b; border-radius: 5px; padding: 5px 10px; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+.aim-hint, #aim-status, .aim-key { color: var(--muted); font-size: 12px; }
+.aim-hint { margin: 9px 0 13px; }
+#aim-plane { position: relative; overflow: hidden; aspect-ratio: 4/3; border-radius: 6px; cursor: crosshair;
+  background-color: #111b20; background-image: linear-gradient(#253137 1px, transparent 1px), linear-gradient(90deg, #253137 1px, transparent 1px); background-size: 10% 10%; }
+#aim-plane:focus-visible { outline: 2px solid var(--mint); }
+#webcam-frame { width: 100%; height: 100%; display: block; }
+#aim-plane [hidden] { display: none; }
+#aim-plane span { position: absolute; transform: translate(-50%, -50%); pointer-events: none; border-radius: 50%; }
+#beam-spot { width: 22%; aspect-ratio: 1; background: radial-gradient(circle, var(--beam-color) 0%, transparent 70%); }
+#aim-marker { width: 13px; height: 13px; border: 1.5px solid white; box-shadow: 0 0 2px 1px #182228; }
+.aim-controls { display: flex; justify-content: space-between; align-items: center; margin-top: 9px; }
+.aim-key i { display: inline-block; width: 9px; height: 9px; margin-right: 4px; border-radius: 50%; background: #ffdc9e; }
+#aim-status { margin: 8px 0 0; min-height: 1.4em; }
+#aim-state { margin-right: auto; padding-left: 10px; color: var(--muted); font-size: 12px; }
+#aim-state::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border: 1px solid white; border-radius: 50%; }

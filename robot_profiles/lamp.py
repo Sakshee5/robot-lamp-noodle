@@ -1,14 +1,17 @@
 """Select the lamp's repertoire and bind it to the configured body and peripherals."""
 
+from dataclasses import asdict
 from pathlib import Path
 
 from adapters.lamp import body_resource_map, lamp_bindings
-from adapters.media import HardwareAdapter, bind_device_capability, detection_binding
+from adapters.media import HardwareAdapter, bind_device_capability, detection_binding, webcam_bindings
+from adapters.webcam_aim import FixedWebcam, WebcamAiming
 from api.viewer_model import ViewerModel
 from hardware_sdk import MediaDevices
 from hardware_sdk.capability import device_sessions
+from perception.face_detection import FaceDetector
 from robot_sdk import Lamp
-from robot_sdk.lamp_model import LAMP_URDF, VIEW_POSITION, VIEW_TARGET, load_joints
+from robot_sdk.lamp_model import ARM, LAMP_URDF, VIEW_POSITION, VIEW_TARGET, load_joints
 from runtime.behaviors.catalog import BUILTIN_BEHAVIORS
 from runtime.behaviors.definition import supported_behaviors
 from runtime.bindings.soundtrack import with_soundtrack
@@ -17,6 +20,8 @@ from runtime.triggers import StartPolicy, policy_for
 from voice_harness.session import voice_binding
 
 
+# Mount the simulated fixed laptop camera at the modeled upright head camera position.
+WEBCAM = FixedWebcam(position=(-0.120, 0.0, ARM.upright_head_z - 0.090), distance=0.60, horizontal_fov_deg=62.0)
 _DEFAULT_HARDWARE = object()
 LAMP_STARTS = {
     "idle_motion": StartPolicy(launch={}),
@@ -32,12 +37,13 @@ DANCE_CLIPS = {
 }
 
 
-def lamp_viewer_model():
-    return ViewerModel(urdf=LAMP_URDF, position=VIEW_POSITION, target=VIEW_TARGET,
+def lamp_viewer_model(webcam=WEBCAM):
+    return ViewerModel(urdf=LAMP_URDF, position=VIEW_POSITION, target=VIEW_TARGET, webcam=asdict(webcam),
                        joints={name: joint.urdf_name for name, joint in load_joints().items()})
 
 
-def lamp_profile(lamp=None, *, hardware=_DEFAULT_HARDWARE, repertoire=BUILTIN_BEHAVIORS, starts=None):
+def lamp_profile(lamp=None, *, hardware=_DEFAULT_HARDWARE, repertoire=BUILTIN_BEHAVIORS, starts=None,
+                 visual_grounding=False, webcam=WEBCAM):
     lamp = Lamp() if lamp is None else lamp
     adapter = HardwareAdapter.from_hardware(MediaDevices() if hardware is _DEFAULT_HARDWARE else hardware)
     bindings = lamp_bindings(lamp)
@@ -61,23 +67,41 @@ def lamp_profile(lamp=None, *, hardware=_DEFAULT_HARDWARE, repertoire=BUILTIN_BE
         raise ValueError(f"Unknown behavior in start policy: {sorted(starts.keys() - repertoire.keys())}")
     policies = {**LAMP_STARTS, **(starts or {})}
     requested = {behavior.capability for behavior in repertoire.values()}
-    if "detect_person" in requested and adapter.latest_frame is not None:
-        if "detect_person" in bindings:
-            raise ValueError("Duplicate capability in lamp profile: detect_person")
-        bindings["detect_person"] = detection_binding(adapter.latest_frame)
+    latest_face = None
+    if adapter.latest_frame is not None:
+        sensors = webcam_bindings(adapter.latest_frame, bindings.get("capture_frame"))
+        if "detect_person" in requested:
+            detector = FaceDetector(adapter.latest_frame)
+            sensors["detect_person"] = detection_binding(detector)
+            latest_face = detector.latest_target
+        for name, binding in sensors.items():
+            if name not in requested:
+                continue
+            if name in bindings:
+                raise ValueError(f"Duplicate capability in lamp profile: {name}")
+            bindings[name] = binding
+
+    aiming = WebcamAiming(lamp, webcam)
+    if "aim_light_at" in lamp.capabilities:
+        bindings["aim_light_at"] = aiming.bind_aim(bindings["aim_light_at"])
+    if "greet_person" in lamp.capabilities:
+        bindings["greet_person"] = aiming.bind_greeting(bindings["greet_person"], latest_face)
 
     mapping = body_resource_map()
     if "voice_session" in requested and adapter.voice_audio is not None:
         if "voice_session" in bindings:
             raise ValueError("Duplicate capability in lamp profile: voice_session")
-        body = {name: spec for name, spec in repertoire.items()
-                if spec.capability in lamp.capabilities and policy_for(name, spec, policies).explicit}
-        available_body = supported_behaviors(body, bindings, resources, resource_map=mapping)
-        tools = behavior_parameters(available_body, bindings) if available_body else None
+        voice_capabilities = {*lamp.capabilities, "locate_face"}
+        if visual_grounding:
+            voice_capabilities.add("capture_frame")
+        voice_repertoire = {name: spec for name, spec in repertoire.items()
+                           if spec.capability in voice_capabilities and policy_for(name, spec, policies).explicit}
+        available = supported_behaviors(voice_repertoire, bindings, resources, resource_map=mapping)
+        tools = behavior_parameters(available, bindings) if available else None
         bindings["voice_session"] = voice_binding(adapter.voice_audio, tools)
 
     behaviors = supported_behaviors(repertoire, bindings, resources, resource_map=mapping)
     starts = {name: policy for name, policy in policies.items() if name in behaviors}
-    return RobotProfile(clock=lamp.clock, state=lamp.state, resources=tuple(resources), bindings=bindings,
+    return RobotProfile(clock=lamp.clock, state=aiming.state, resources=tuple(resources), bindings=bindings,
                         behaviors=behaviors, device_sessions=device_sessions(adapter.capabilities),
                         starts=starts)

@@ -5,9 +5,9 @@ from random import randint
 from runtime.run import Run
 
 
-MOVEMENT_RANGE_S = (1, 30)
-REST_RANGE_S = (1, 30)
-FREE_MOTION_DELAY_S = 5.0
+MOVEMENT_RANGE_S = (5, 10)
+REST_RANGE_S = (30, 60)
+FREE_MOTION_DELAY_S = 60.0
 
 
 class IdleMotion(Run):

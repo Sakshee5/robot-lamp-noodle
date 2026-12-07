@@ -45,7 +45,7 @@ class ResourceBoard:
         return run_id in self._owners[resource]
 
     def rest_idle(self, run_id, resource):
-        # Only foreground releases restart the five-second eligibility wait.
+        # Only foreground releases restart the idle eligibility wait.
         del self._owners[resource][run_id]
         del self._idle_owners[resource]
         if self._on_idle:

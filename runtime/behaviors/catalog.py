@@ -13,6 +13,7 @@ MOTION_AND_LIGHT = {**MOTION, **LIGHT}
 CAMERA = {CAMERA_RGB: Access.READ}
 
 BUILTIN_BEHAVIORS = {
+    "aim_light_at": Behavior("aim_light_at", requires=MOTION),
     "acknowledge": Behavior("nod", cycles=3, requires=MOTION),
     "blink": Behavior("blink", cycles=3, adjustable_cycles=True, requires=LIGHT),
     "capture_frame": Behavior("capture_frame", requires=CAMERA,
@@ -27,6 +28,9 @@ BUILTIN_BEHAVIORS = {
     "greet_person": Behavior("greet_person", requires=MOTION_AND_LIGHT),
     "idle_motion": Behavior("idle_motion", statechart=IdleMotion, requires=MOTION, continuous=True),
     "idle_shift": Behavior("idle_shift", requires=MOTION),
+    "locate_face": Behavior("locate_face", requires=CAMERA,
+                            preconditions={"max_frame_age_ms": CAPTURE_MAX_FRAME_AGE_MS}),
+    "preview_camera": Behavior("preview_camera", requires=CAMERA, continuous=True),
     "move_joints": Behavior("move_joints", requires=MOTION),
     "neutral": Behavior("neutral", requires=MOTION),
     "nod": Behavior("nod", requires=MOTION),

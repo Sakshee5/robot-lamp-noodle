@@ -157,7 +157,7 @@ class VoiceTest(TestCase):
             return True, frame
         camera.retrieve.side_effect = retrieve
         with patch("hardware_sdk.camera.cv2.VideoCapture", return_value=camera) as open_camera, \
-                patch("perception.face_detection.FaceClassifier.classify", return_value=(True, True)), \
+                patch("perception.face_detection.FaceClassifier.classify", return_value=([{"x": .8, "y": .25, "aspect": 4/3}], True)), \
                 patch.object(FaceDetector, "sample_interval_s", .01):
             open_camera.waitAny.return_value = (True, [0])
             self.runtime = Runtime(lamp_profile(Lamp(lambda: self.now), hardware=devices))
@@ -190,6 +190,58 @@ class VoiceTest(TestCase):
             self.assertEqual(self.runtime.run_behavior("capture_frame")["status"], "SUCCESS")
             self.assertEqual(self.runtime.get(voice)["status"], "RUNNING")
             self.assertTrue(self.wire.sent.empty())
+
+    def test_opt_in_visual_request_returns_image_then_aims_and_corrects(self):
+        self.runtime.close()
+        frame = np.zeros((48, 64, 3), np.uint8)
+        devices = MediaDevices()
+        with patch.object(devices._camera, "open"):
+            self.runtime = Runtime(lamp_profile(Lamp(lambda: self.now), hardware=devices, visual_grounding=True))
+        self.addCleanup(self.runtime.close)
+        self.start_voice()
+        devices._camera.latest = (monotonic(), frame)
+        self.wire.tool("look", "run_behavior", {"name": "capture_frame"})
+        metadata, image = self.event("response.item.create")["item"]["output"]
+        self.assertEqual(json.loads(metadata["text"])["aspect"], 4/3)
+        self.assertTrue(image["image_url"].startswith("data:image/png;base64,"))
+        self.wire.tool("mug", "run_behavior", {"name": "aim_light_at",
+                                               "arguments": {"x": .8, "y": .3, "aspect": 4/3}})
+        aim = json.loads(self.event("response.item.create")["item"]["output"])
+        self.assertEqual(aim["status"], "RUNNING")
+        self.now += self.runtime.get(aim["run_id"])["duration_s"]
+        self.assertEqual(self.runtime.get(aim["run_id"])["status"], "SUCCESS")
+        self.wire.tool("correct", "run_behavior", {"name": "aim_light_at", "arguments": {"direction": "left"}})
+        correction = json.loads(self.event("response.item.create")["item"]["output"])
+        self.assertEqual(correction["status"], "RUNNING")
+        self.assertNotEqual(correction["run_id"], aim["run_id"])
+        self.assertAlmostEqual(self.runtime.state()["aim_target"]["x"], .75)
+
+    def test_voice_can_nudge_diagonally_after_droop_without_camera(self):
+        self.start_voice()
+        droop = self.runtime.run_behavior("droop")
+        self.now += droop["duration_s"]
+        before = self.runtime.state()["joints_deg"]
+        self.wire.tool("diagonal", "run_behavior", {"name": "aim_light_at", "arguments": {"direction": "up-left"}})
+        receipt = json.loads(self.event("response.item.create")["item"]["output"])
+        self.assertEqual(receipt["status"], "RUNNING")
+        self.now += self.runtime.get(receipt["run_id"])["duration_s"]
+        self.assertEqual(self.runtime.state()["joints_deg"], {**before, "neck.yaw": before["neck.yaw"] + 5,
+                                                             "head.pitch": before["head.pitch"] - 5})
+
+    def test_camera_voice_defaults_to_local_face_coordinates(self):
+        self.runtime.close()
+        devices = MediaDevices()
+        with patch.object(devices._camera, "open"):
+            self.runtime = Runtime(lamp_profile(hardware=devices))
+        self.addCleanup(self.runtime.close)
+        self.start_voice()
+        self.wire.tool("image", "run_behavior", {"name": "capture_frame"})
+        self.assertEqual(json.loads(self.event("response.item.create")["item"]["output"])["status"], "FAILED")
+        devices._camera.latest = (monotonic(), np.zeros((48, 64, 3), np.uint8))
+        with patch("perception.face_detection.FaceClassifier._boxes", return_value=[(32, 12, 16, 12)]):
+            self.wire.tool("face", "run_behavior", {"name": "locate_face"})
+            item = json.loads(self.event("response.item.create")["item"]["output"])
+        self.assertEqual(item["target"], {"x": .625, "y": .375, "aspect": 4/3})
 
     def test_default_face_alert_is_traced_without_starting_an_idle_voice_session(self):
         self.runtime.close()
@@ -256,7 +308,7 @@ class VoiceTest(TestCase):
             voice = self.start_voice()
             detector = self.runtime.run_behavior("detect_person")
             self.runtime.run_behavior("idle_motion")
-            self.now += 5
+            self.now += 60
             self.assertEqual(self.runtime.state()["motion"], "idle_shift")
             drain.return_value = [monotonic()]
             self.runtime.state()
@@ -476,8 +528,8 @@ class VoiceTest(TestCase):
         light = ("set_light", {"brightness": 0.4})
         nod = ("nod", {})
 
-        def profile_with_startup(hardware):
-            profile = lamp_profile(hardware=hardware)
+        def profile_with_startup(hardware, visual_grounding):
+            profile = lamp_profile(hardware=hardware, visual_grounding=visual_grounding)
             return replace(profile, starts={"set_light": StartPolicy(launch=light[1]), **profile.starts,
                                             "nod": StartPolicy(launch={})})
 
@@ -495,7 +547,9 @@ class VoiceTest(TestCase):
                 model = object()
                 runtime = server.return_value.__enter__.return_value.runtime
                 main()
-                server.assert_called_once_with(("127.0.0.1", 8765), make_runtime.return_value, model)
+                self.assertEqual(server.call_args.args, (("127.0.0.1", 8765), make_runtime.return_value, model))
+                reader = server.call_args.kwargs["latest_frame"]
+                self.assertEqual(callable(reader), "--camera" not in arguments)
                 runtime.launch.assert_called_once_with()
                 profile = make_runtime.call_args.args[0]
                 self.assertEqual(list(profile.startup_behaviors), expected)
