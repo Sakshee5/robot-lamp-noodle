@@ -36,7 +36,7 @@ curl -sS http://127.0.0.1:8765/api/v1/actions/run_behavior \
 
 ## Aim at a webcam target
 
-Start the runtime with the laptop webcam and open the simulator. Click **Show webcam**, hold a mug in view and click it. The white ring marks your selection. The glow shows where the moving shade’s beam intersects the simulated working plane. Once the beam arrives, aiming finishes and frees the joints. Use the arrow keys to nudge the last target by 5% while the lamp is still in that pose. The grid also works with the webcam off.
+Start the runtime with the laptop webcam and open the simulator. Click **Show webcam**, hold a mug in view and click it. The white ring marks your selection. The glow shows where the moving shade’s beam intersects the simulated working plane. Once the beam arrives, aiming finishes and frees the joints. Use the arrow keys to nudge the selected target by 5% of the image width or height. With no selection, the same keys pan or tilt the shade 5° from its current pose. The grid also works with the webcam off.
 
 ```sh
 .venv/bin/python -m runtime --profile lamp --no-voice --microphone none --speaker none

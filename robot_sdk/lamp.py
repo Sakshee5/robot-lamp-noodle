@@ -8,7 +8,7 @@ from .capabilities.compositions import greeting
 from .capabilities.definitions import Composition, Output
 from .capabilities.idle import idle_gesture, idle_window
 from .capabilities.primitives import DEFAULT_JOINT_DURATION_S, build_primitives
-from .lamp_model import NEUTRAL_POSE_DEG, face_viewer_pose, load_joints
+from .lamp_model import NEUTRAL_POSE_DEG, face_viewer_pose, load_joints, offset_pose
 from .timeline import Timeline
 
 
@@ -77,11 +77,19 @@ class Lamp:
         return self.motion.end
 
     def _aim_light_at(self, target, now):
-        pose, limited = aiming_pose(target, self.joints)
-        duration = 0 if pose == self.motion.sample(now) else DEFAULT_JOINT_DURATION_S
+        current = self.motion.sample(now)
+        if "right_deg" in target:
+            # The mounted shade pans right with negative neck yaw and tilts down with positive pitch.
+            offsets = {"neck.yaw": -target["right_deg"], "head.pitch": target["down_deg"]}
+            pose = {**current, **offset_pose(current, offsets)}
+            point = None
+        else:
+            pose, limited = aiming_pose(target, self.joints)
+            point = {**target, "limited": limited}
+        duration = 0 if pose == current else DEFAULT_JOINT_DURATION_S
         end = self._move_joints({"joints": pose, "duration_s": duration}, now)
         self.motion_name = "aim_light_at"
-        self.aim_target = {**target, "limited": limited}
+        self.aim_target = point
         return end
 
     def _greet_person(self, arguments, now):

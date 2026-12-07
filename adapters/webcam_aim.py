@@ -8,7 +8,10 @@ from contracts.action_schema import fields, number
 
 IMAGE_POINT = fields({"x": number(0, 1), "y": number(0, 1), "aspect": number(0.25, 4)},
                      required=("x", "y", "aspect"))
-NUDGES = {"left": (-0.05, 0), "right": (0.05, 0), "up": (0, -0.05), "down": (0, 0.05)}
+NUDGES = {"left": (-1, 0), "right": (1, 0), "up": (0, -1), "down": (0, 1),
+          "up-left": (-1, -1), "up-right": (1, -1), "down-left": (-1, 1), "down-right": (1, 1)}
+IMAGE_STEP = 0.05
+POSE_STEP_DEG = 5
 AIM_PARAMETERS = {"type": "object", "anyOf": [
     IMAGE_POINT, fields({"direction": {"type": "string", "enum": list(NUDGES)}}, required=("direction",)),
 ]}
@@ -59,12 +62,12 @@ class WebcamAiming:
         def start(arguments, start_at):
             image = arguments.copy()
             if "direction" in arguments:
+                dx, dy = NUDGES[arguments["direction"]]
                 previous = self.state()["aim_target"]
                 if previous is None:
-                    raise ValueError("Select a webcam target before adjusting the aim")
-                dx, dy = NUDGES[arguments["direction"]]
-                image = {"x": min(1, max(0, previous["x"] + dx)),
-                         "y": min(1, max(0, previous["y"] + dy)), "aspect": previous["aspect"]}
+                    return binding.start({"right_deg": dx * POSE_STEP_DEG, "down_deg": dy * POSE_STEP_DEG}, start_at)
+                image = {"x": min(1, max(0, previous["x"] + dx * IMAGE_STEP)),
+                         "y": min(1, max(0, previous["y"] + dy * IMAGE_STEP)), "aspect": previous["aspect"]}
             point = self.camera.point_on_plane(image)
             duration = binding.start(point, start_at)
             self.selection = (image, point)
@@ -72,7 +75,8 @@ class WebcamAiming:
 
         return replace(binding, start=start, parameters=AIM_PARAMETERS,
                        description="Aim at webcam coordinates x (left to right), y (top to bottom) "
-                                   "and aspect (frame width / height), or nudge the last target in a direction.")
+                                   "and aspect (frame width / height), or nudge the selected target. "
+                                   "Without a selection, nudge the shade from its current pose.")
 
     def bind_greeting(self, binding, latest_face):
         def start(arguments, start_at):

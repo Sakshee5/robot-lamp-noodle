@@ -168,6 +168,43 @@ class AimTest(TestCase):
         self.assertEqual(self.runtime.resources()["lamp.motion"], {})
         self.assertEqual(self.aim(x=.8, y=.2, aspect=1.5)["status"], "RUNNING")
 
+    def test_pose_nudges_after_droop_use_current_joints_and_release_motion(self):
+        for direction, yaw, pitch in (("left", 5, 0), ("right", -5, 0), ("up", 0, -5), ("down", 0, 5),
+                                      ("up-left", 5, -5), ("up-right", -5, -5),
+                                      ("down-left", 5, 5), ("down-right", -5, 5)):
+            with self.subTest(direction=direction):
+                self.now += self.aim(x=.8, y=.2, aspect=1.5)["duration_s"]
+                droop = self.runtime.run_behavior("droop")
+                self.assertEqual(self.aim(direction=direction)["error"]["code"], "RESOURCE_BUSY")
+                self.now += droop["duration_s"]
+                before = self.runtime.state()["joints_deg"]
+                run = self.aim(direction=direction)
+                self.assertEqual(run["status"], "RUNNING")
+                self.now += run["duration_s"]
+                state = self.runtime.state()
+                self.assertEqual(state["joints_deg"], {**before, "neck.yaw": before["neck.yaw"] + yaw,
+                                                       "head.pitch": before["head.pitch"] + pitch})
+                self.assertIsNone(state["aim_target"])
+                self.assertEqual(self.runtime.get(run["run_id"])["status"], "SUCCESS")
+                self.assertEqual(self.runtime.resources()["lamp.motion"], {})
+
+    def test_nudges_without_a_selection_accumulate_until_joint_stop(self):
+        before = self.runtime.state()["joints_deg"]
+        for step in (1, 2):
+            self.now += self.aim(direction="right")["duration_s"]
+            self.assertEqual(self.runtime.state()["joints_deg"]["neck.yaw"], before["neck.yaw"] - 5 * step)
+        maximum = self.lamp.joints["head.pitch"].maximum
+        self.now += self.runtime.run_behavior("move_joints", {"joints": {"head.pitch": maximum - 2}})["duration_s"]
+        self.now += self.aim(direction="down-right")["duration_s"]
+        self.assertEqual(self.runtime.state()["joints_deg"]["head.pitch"], maximum)
+        blocked = self.aim(direction="down")
+        self.assertEqual((blocked["status"], blocked["duration_s"]), ("SUCCESS", 0))
+
+    def test_diagonal_from_selected_target_clamps_each_image_axis(self):
+        self.now += self.aim(x=.98, y=.45, aspect=1.5)["duration_s"]
+        self.now += self.aim(direction="up-right")["duration_s"]
+        self.assertEqual(self.runtime.state()["aim_target"], {"x": 1, "y": .4, "aspect": 1.5, "limited": False})
+
     def test_concurrent_nudges_admit_one_new_run_and_reject_the_others(self):
         original = self.aim(x=0, y=1, aspect=.25)
         self.now = original["duration_s"]

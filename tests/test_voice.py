@@ -216,6 +216,18 @@ class VoiceTest(TestCase):
         self.assertNotEqual(correction["run_id"], aim["run_id"])
         self.assertAlmostEqual(self.runtime.state()["aim_target"]["x"], .75)
 
+    def test_voice_can_nudge_diagonally_after_droop_without_camera(self):
+        self.start_voice()
+        droop = self.runtime.run_behavior("droop")
+        self.now += droop["duration_s"]
+        before = self.runtime.state()["joints_deg"]
+        self.wire.tool("diagonal", "run_behavior", {"name": "aim_light_at", "arguments": {"direction": "up-left"}})
+        receipt = json.loads(self.event("response.item.create")["item"]["output"])
+        self.assertEqual(receipt["status"], "RUNNING")
+        self.now += self.runtime.get(receipt["run_id"])["duration_s"]
+        self.assertEqual(self.runtime.state()["joints_deg"], {**before, "neck.yaw": before["neck.yaw"] + 5,
+                                                             "head.pitch": before["head.pitch"] - 5})
+
     def test_camera_voice_defaults_to_local_face_coordinates(self):
         self.runtime.close()
         devices = MediaDevices()
