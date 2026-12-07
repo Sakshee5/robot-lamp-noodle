@@ -64,6 +64,12 @@ The `idle_motion` run waits for five seconds of free motion, then takes a yielda
 
 Successful frame and recording payloads are attached to their run as `result.mime_type` and `result.data_base64`. The viewer's state stream carries pose, light, and active visual tracks. [Run snapshots](../runtime/run.py) · [Viewer](../sim/viewer/main.js)
 
+## How a webcam target becomes a joint pose
+
+A click supplies an image point with `x` and `y` measured from 0 to 1 starting at the top left. The accompanying `aspect` is the frame width divided by its height. A targeted greeting uses the center of the detected face box in those same coordinates. The lamp profile supplies the fixed webcam position, field of view, and working distance. The adapter uses them to project the image point onto the working plane and passes the resulting position to the lamp SDK in meters relative to the lamp base. [Lamp profile](../robot_profiles/lamp.py) · [Webcam adapter](../adapters/webcam_aim.py)
+
+The SDK chooses a base, shoulder, and elbow pose, then uses the arm geometry to calculate the neck and head angles that point the shade at the target. A future RGB-D adapter could use the measured depth at the selected pixel and the calibrated camera pose to supply the same base-relative target. For a head-mounted camera, that pose depends on the joint angles when the frame was captured. [Pointing solver](../robot_sdk/aiming.py) · [Aiming behavior](behaviors.md)
+
 ## How a greeting runs
 
 A client posts `{"name":"greet_person"}` to `/api/v1/actions/run_behavior`. The runtime resolves the SDK capability and requests write access to both resources. Idle motion yields when both claims can be granted. If a foreground run owns either one, the greeting fails with HTTP 409 before either output starts.

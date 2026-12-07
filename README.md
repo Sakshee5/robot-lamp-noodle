@@ -6,6 +6,7 @@ Noodle is an expressive robot desk lamp you can run in a browser simulator. Ask 
 
 ## What can Noodle do?
 
+- **Aim the light.** Click a mug in the webcam preview and watch the arm turn its beam toward that spot. Use the arrow keys to fine-tune where it lands. [Try webcam aiming](#aim-at-a-webcam-target)
 - **Move and light up.** Noodle looks around when idle. Trigger a gesture, set the bulb color, or play a dance with synchronized motion and light.
 - **Talk and gesture.** With OpenAI voice enabled, ask “What’s your name?” or “Can you nod?” and watch the lamp respond.
 - **Notice a visitor.** With a webcam connected, Noodle detects when a face appears. Face detection runs locally. With one frontal face in view, Noodle turns toward its position in the webcam image, blinks, and returns to rest when its joints and light are available. With voice active, it can also say hello.
@@ -41,7 +42,7 @@ Start the runtime with the laptop webcam and open the simulator. Click **Show we
 .venv/bin/python -m runtime --profile lamp --no-voice --microphone none --speaker none
 ```
 
-The unmirrored preview uses the runtime’s host camera. The simulation assumes a fixed webcam with a 62° horizontal field of view and a plane 60 cm in front of it. Try holding the mug roughly that far away. A selected point stays fixed when the mug moves. Aiming preserves the LED setting.
+The unmirrored preview uses the runtime’s host camera. A click gives the lamp a direction. To give it a distance too, the simulator treats the mug as if it were 60 cm in front of the lens. Try holding it roughly that far away. The assumed 62° field of view spans 31° to either side of center, so the preview covers about 72 cm across at that distance. A selected point stays fixed when the mug moves. Aiming preserves the LED setting.
 
 With voice enabled, try “shine light on my face,” then “a little left.” Face selection uses local frontal-face detection. For a named object such as “this mug,” start with `--visual-grounding` and voice enabled. This makes a webcam snapshot available to the OpenAI voice delegate on an explicit visual request. The preview and click controls work without an API key. To run the voice demo with your API key configured:
 
