@@ -4,6 +4,8 @@ Start Noodle with the [README quickstart](../README.md#run-the-simulator). Run t
 
 ## Read the dashboard
 
+Open **Behaviors** and select **Greet person** to run a greeting with voice off. Each button comes from the active profile’s explicit start policy. A behavior can also have a launch, event, or schedule rule. Use the **…** beside a behavior such as **Blink** to adjust its optional arguments. Behaviors that need input open a form before they run. The panel shows the runtime’s reply, and **Request trace** shows how the run ends.
+
 In **Request trace**, look for **detect_person**. Its **Face detected at** field shows the latest encounter in local time. Expand it to see each retained `camera.rgb · face_alert` entry. Look for a separate `greet_person` run to see whether the gesture started or a resource was busy. Both entries are visible with `--no-voice`.
 
 **Resources** shows which runs own each endpoint. Expand a dance in **Request trace** to follow the GPT-Live tool call, speaker loan, and outcome. Reconnecting restores the latest 256 activity events across all runs. The trace contains run metadata and camera observation times. Camera frames, audio and transcripts stay out of the activity stream.
