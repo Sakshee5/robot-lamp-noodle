@@ -35,4 +35,4 @@ def with_soundtrack(visual, player, clip, clock):
             visual.cancel()
 
     return replace(visual, claims={**visual.claims, player.resource: Access.WRITE},
-                   borrow=frozenset({player.resource}), start=start, active=active, cancel=cancel)
+                   start=start, active=active, cancel=cancel)

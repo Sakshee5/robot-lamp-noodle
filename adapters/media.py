@@ -10,6 +10,7 @@ from hardware_sdk.camera import Snapshot
 from perception.face_detection import FaceClassifier
 from runtime.bindings import Binding
 from runtime.resources import Access
+from runtime.triggers import Observation
 
 
 class _DeviceSession:
@@ -90,6 +91,9 @@ def webcam_bindings(latest_frame, capture_binding):
 
 
 def detection_binding(detector):
+    def drain(now, board):
+        return (Observation(timestamp) for timestamp in detector.drain_alert_times())
+
     return Binding("Watch for a person facing the camera.", fields({}), {CAMERA_RGB: Access.READ},
                    start=lambda arguments, start_at: detector.start(), active=lambda state: detector.active(),
-                   cancel=detector.close, observations={"face_alert": detector.drain_alert_times})
+                   cancel=detector.close, observations={"face_alert": drain})

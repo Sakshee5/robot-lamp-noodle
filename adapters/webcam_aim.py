@@ -59,21 +59,27 @@ class WebcamAiming:
         return {**state, "aim_target": image}
 
     def bind_aim(self, binding):
-        def start(arguments, start_at):
+        def prepare(arguments):
             image = arguments.copy()
             if "direction" in arguments:
                 dx, dy = NUDGES[arguments["direction"]]
                 previous = self.state()["aim_target"]
                 if previous is None:
-                    return binding.start({"right_deg": dx * POSE_STEP_DEG, "down_deg": dy * POSE_STEP_DEG}, start_at)
+                    return image
                 image = {"x": min(1, max(0, previous["x"] + dx * IMAGE_STEP)),
                          "y": min(1, max(0, previous["y"] + dy * IMAGE_STEP)), "aspect": previous["aspect"]}
+            return image
+
+        def start(image, start_at):
+            if "direction" in image:
+                dx, dy = NUDGES[image["direction"]]
+                return binding.start({"right_deg": dx * POSE_STEP_DEG, "down_deg": dy * POSE_STEP_DEG}, start_at)
             point = self.camera.point_on_plane(image)
             duration = binding.start(point, start_at)
             self.selection = (image, point)
             return duration
 
-        return replace(binding, start=start, parameters=AIM_PARAMETERS,
+        return replace(binding, start=start, prepare=prepare, parameters=AIM_PARAMETERS,
                        description="Aim at webcam coordinates x (left to right), y (top to bottom) "
                                    "and aspect (frame width / height), or nudge the selected target. "
                                    "Without a selection, nudge the shade from its current pose.")

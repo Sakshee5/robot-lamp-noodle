@@ -5,3 +5,4 @@ node_modules/
 /assets/audio/gangnam-hook.wav
 /assets/audio/uptown-funk.wav
 /assets/audio/stayin-alive.wav
+/assets/models/yolo26n.onnx

@@ -44,11 +44,38 @@ Start the runtime with the laptop webcam and open the simulator. Click **Show we
 
 The unmirrored preview uses the runtime’s host camera. A click gives the lamp a direction. To give it a distance too, the simulator treats the mug as if it were 60 cm in front of the lens. Try holding it roughly that far away. The assumed 62° field of view spans 31° to either side of center, so the preview covers about 72 cm across at that distance. A selected point stays fixed when the mug moves. Aiming preserves the LED setting.
 
-With voice enabled, try “shine light on my face,” then “a little left.” Face selection uses local frontal-face detection. For a named object such as “this mug,” start with `--visual-grounding` and voice enabled. This makes a webcam snapshot available to the OpenAI voice delegate on an explicit visual request. The preview and click controls work without an API key. To run the voice demo with your API key configured:
+With voice enabled, try “shine light on my face,” then “a little left.” Face selection uses local frontal-face detection. For one-shot visual selection beyond the local detector’s tabletop classes, start with `--visual-grounding` and voice enabled. This makes a webcam snapshot available to the OpenAI voice delegate on an explicit visual request. The preview and click controls work without an API key. To run the voice demo with your API key configured:
 
 ```sh
 .venv/bin/python -m runtime --profile lamp --visual-grounding
 ```
+
+Add `--debug-face` to print frontal face counts, profile checks, and raw OpenCV cascade weights in the terminal. These weights measure classifier strength on its own scale. The background detector prints a sample up to once per second and logs immediately when it emits `face_alert` or becomes ready for a new encounter. Each explicit `locate_face` call also logs its result.
+
+## Follow a tabletop object
+
+Install the project requirements and download the pinned YOLO26n ONNX Community export once from the project root. The runtime loads the model locally when a webcam is configured. It can track objects such as a mug, bottle, book, laptop, keyboard, or cell phone.
+
+```sh
+.venv/bin/python -m pip install -r requirements.txt
+mkdir -p assets/models
+curl -fL https://huggingface.co/onnx-community/yolo26n-ONNX/resolve/cd2cb0e76124680e4c848d3fc49fdba7ecaf1d32/onnx/model.onnx -o assets/models/yolo26n.download
+echo 'cda08d9440217e243e075ee839f40383c59b3f973e493f9f6c7452922a69436e  assets/models/yolo26n.download' | sha256sum -c - && mv assets/models/yolo26n.download assets/models/yolo26n.onnx
+.venv/bin/python -m runtime --profile lamp
+```
+
+With voice enabled, say “shine a light on the book” and slide the book across the webcam view. If two books are visible, specify “the left book.” Ask for a dance while following, then watch the beam return to the book’s current position. Say “stop following” to release the joints. The local detector works with the preview closed and with visual grounding off. The current aiming geometry assumes a fixed webcam and a working distance of 60 cm.
+
+To try the same behavior with voice off, start the runtime with `--no-voice` and send this request while a mug is visible.
+
+```sh
+curl -sS http://127.0.0.1:8765/api/v1/actions/run_behavior \
+  -H 'Content-Type: application/json' -d '{"name":"follow_object","arguments":{"object":"mug"}}'
+```
+
+Use `--object-model PATH` to load this export from another location. Embedded callers pass `object_model=path` to `lamp_profile` and call `runtime.launch()`. [Model card and weights](https://huggingface.co/onnx-community/yolo26n-ONNX/tree/cd2cb0e76124680e4c848d3fc49fdba7ecaf1d32)
+
+Add `--debug-yolo` to print YOLO detections in the terminal up to once per second. Each line includes the five strongest distinct winning labels, any additional labels accepted for tracking, and the best cell phone score across all boxes. Scores below the 50% tracking cutoff are visible. If another label wins the strongest phone candidate's box, the log includes that label and its score.
 
 ## Enable voice
 

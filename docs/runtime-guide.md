@@ -43,7 +43,7 @@ To start a behavior that has explicit calls enabled, use `POST /api/v1/actions/r
 
 - `move_joints` accepts any subset of `base.yaw`, `shoulder.pitch`, `elbow.pitch`, `neck.yaw`, and `head.pitch`. Targets are absolute degrees. Optional `duration_s` is a requested duration. Movement automatically takes longer when the URDF velocity limit requires it.
 - `run_behavior` starts a named behavior from the [gesture repertoire](behaviors.md). For example, send `{"name":"acknowledge"}` to nod three times under one run ID. Send `{"name":"blink","arguments":{"cycles":1}}` to blink once during the nod. The receipt's `duration_s` includes any extra time needed to respect the joint speed limits from the current pose.
-- The CLI starts `idle_motion` alongside the other startup actions, including with `--no-voice`. After one minute of free motion, the lamp draws a movement duration from 5 to 10 seconds. It looks around, sways, fidgets, or stretches and settles back into its starting pose by the deadline. It then releases `lamp.motion` for a separately drawn rest of 30–60 seconds and repeats. A foreground action can take over mid-gesture. After foreground motion ends, idle waits for one minute of free motion and any outstanding rest. To disable it, cancel its run ID. To restart it, call `runtime.run_behavior("idle_motion")`.
+- The CLI starts `scheduler` at launch, including with `--no-voice`. After a minute of free motion it emits `idle_motion_due` with a 5–10 second duration. One `idle_motion` run moves the lamp and settles back. An idle release begins a 30–60 second rest. After a foreground release, the scheduler waits a full minute. Canceling a movement stops that fidget. Canceling the scheduler stops future due events. To disable automatic fidgets in the lamp profile independently of other rules, override `idle_motion` with `StartPolicy()`.
 - `set_light` accepts brightness from 0 to 1 and/or a `#RRGGBB` color. The `blink` and `pulse` behaviors return to the starting brightness. Both default to three cycles and accept an integer `cycles` argument from 1 through 1000.
 - Motion actions claim `lamp.motion`. LED actions claim `lamp.led`. The runtime acquires every requested claim together. Reads can coexist. A write requires exclusive access. A conflict returns HTTP 409 with a `FAILED` run and `error.owners` identifying the blocking run IDs per resource. The caller can retry when the owner finishes.
 - `cancel_run` takes `{"run_id":"…"}` and freezes only that run's outputs. Canceling a terminal run returns the recorded outcome. `stop` with `{}` cancels all active runs, including voice.
@@ -55,7 +55,9 @@ To start a behavior that has explicit calls enabled, use `POST /api/v1/actions/r
 
 With a webcam configured, the CLI also starts `detect_person`. Look toward the camera for about half a second. The detector emits one `face_alert` for the encounter. The default profile uses the alert to start `greet_person`, which turns the lamp toward the visitor and blinks. An active voice session can say hello alongside the gesture once the person finishes speaking. It stays silent while the speaker is unavailable. The same gesture is available as `lamp.execute("greet_person", {})` in the SDK. Face detection runs locally. Starting with `--visual-grounding` also lets a voice request send a webcam snapshot to the model for object selection.
 
-Detection treats the whole camera view as one encounter. It re-arms after three seconds of fresh samples with no detected frontal or profile face. Once re-armed, it raises a new alert as soon as it detects a frontal face for half a second. Detection runs independently of voice, so canceling the detector leaves the conversation running. To restart detection, POST `{"name":"detect_person"}` to `/api/v1/actions/run_behavior`. Use `--camera none` to start without camera behaviors.
+With the [local YOLO26n model installed](../README.md#follow-a-tabletop-object), the CLI also starts `detect_objects`. Voice can locate and follow a supported tabletop object without sending a camera snapshot.
+
+Face detection treats the whole camera view as one encounter. It re-arms after three seconds of fresh samples with no detected frontal or profile face. Once re-armed, it raises a new alert as soon as it detects a frontal face for half a second. Detection runs independently of voice, so canceling the detector leaves the conversation running. To restart detection, POST `{"name":"detect_person"}` to `/api/v1/actions/run_behavior`. Use `--camera none` to start without camera behaviors.
 
 The CLI calls `runtime.launch()` once after opening the server. By default, a lamp with duplex audio starts voice at launch. A running voice session receives fresh face alerts. The physical greeting also works when voice is stopped or absent. `--no-voice` makes voice explicit-call-only on the default lamp. To start or retry it directly:
 
@@ -66,17 +68,17 @@ curl -sS http://127.0.0.1:8765/api/v1/actions/run_behavior \
 
 The receipt includes a run ID. `RUNNING` acknowledges admission while the WebSocket connects. Poll `/api/v1/runs/{run_id}` for provider or device failures. Every run receipt has a human-readable `message` alongside its structured `error`. A second trigger during a conversation receives `RESOURCE_BUSY`.
 
-Under `run_behavior.behaviors`, `voice_session.lend` includes `audio.output`, and the soundtrack dances each list it under `borrow`. Empty lists mean the action has no permission to lend or borrow in that direction. Use `GET /api/v1/resources` to see who currently owns the speaker.
+Under `run_behavior.behaviors`, `lend` lists lendable resources. The incoming behavior’s `borrow` and `replace` maps list eligible peers per resource on this profile. For example, a soundtrack dance can publish `"borrow": {"audio.output": ["voice_session"]}`. Missing peers and unused outputs are omitted. `cancel_existing` controls same-behavior replacement and `interrupt_on` lists the triggers allowed to interrupt active work. Use `GET /api/v1/resources` to see who currently owns the speaker.
 
 | While voice is running | Runtime behavior |
 |---|---|
 | A gesture, joint move, or LED effect is requested | The controller admits the run if its own claims are free. The model receives the receipt and a later terminal outcome for a running tool. |
 | A soundtrack dance is requested over voice or HTTP | Once all its claims are available, the dance borrows the speaker. Voice keeps the microphone, discards playback during the song, and regains the speaker when the dance exits. |
-| A dance encounters a busy motion or LED claim | The dance receives `RESOURCE_BUSY` and voice keeps the speaker. |
+| A dance encounters an unlisted owner of motion or the LED | The dance receives `RESOURCE_BUSY` and voice keeps the speaker. |
 | Voice cannot resume speaker playback after a dance | Both runs end and release their claims. They report `RESOURCE_RETURN_FAILED` and the device reason. A dance that already failed keeps its original error code and includes the speaker error in its message. A new voice session can be started after the device recovers. |
 | Another recording or speech request arrives | It receives `RESOURCE_BUSY` while its device is owned. |
 
-The model calls `run_behavior` with a movement or light behavior name, including `move_joints` and `set_light`. Each accepted command has its own run ID and can finish even if voice disconnects. The existing operator controls `cancel_run` and `stop` remain available over HTTP. For acoustic echo control, use a headset or an echo-canceling host audio device.
+The model calls `run_behavior` with a movement or light behavior name, including `move_joints` and `set_light`. A new run can finish even if voice disconnects. Reaffirming the same tracked object returns the existing run ID with `reused: true`. The existing operator controls `cancel_run` and `stop` remain available over HTTP. For acoustic echo control, use a headset or an echo-canceling host audio device.
 
 ## Configuring behavior starts
 
@@ -97,6 +99,7 @@ profile = lamp_profile(starts={
 - `explicit` controls calls from Python, HTTP and voice tools. It defaults to true in a policy. The explicit call schema lists eligible behavior names.
 - `launch={...}` supplies arguments on host launch. Embedded hosts call `runtime.launch()` to apply launch rules once.
 - `events={"face_alert": {...}}` starts the named behavior with those arguments when the detector emits an alert. A running target receives the observation if it declares a matching handler. The lamp enables this rule on `greet_person` by default. Set `"greet_person": StartPolicy()` in the profile overrides for explicit greetings only.
+- An event route with value `None` uses the event payload as the target’s arguments. The runtime validates those arguments against the target behavior. A dictionary supplies fixed arguments instead.
 - `schedule=Schedule(every_s=..., arguments={...})` uses the profile's monotonic clock. The first interval begins at runtime construction. On refresh the runtime makes at most one attempt per due behavior, skips a target already running, and resumes its cadence after missed ticks. The HTTP server drives refreshes. Embedded hosts drive them by polling. A busy resource produces the usual failed admission in the trace.
 
 Each catalog entry shows `start_modes` and `enabled_starts`. Each activity record includes the actual `trigger`. An event-started run also records `trigger_event` and the emitting run's `parent_run_id`. Canceling a run ends that invocation. Future enabled events and intervals can start another.

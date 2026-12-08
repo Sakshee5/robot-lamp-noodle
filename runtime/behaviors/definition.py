@@ -17,7 +17,11 @@ class Behavior:
     adjustable_cycles: bool = False
     statechart: type[Run] = Run
     lends: tuple[str, ...] = ()
-    optional_borrow: tuple[str, ...] = ()
+    yields: tuple[str, ...] = ()
+    borrow: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    replace: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    cancel_existing: bool = False
+    interrupt_on: tuple[str, ...] = ("explicit",)
     start_modes: tuple[str, ...] = START_MODES
     continuous: bool = False
     emits: tuple[str, ...] = ()
@@ -34,6 +38,21 @@ class Behavior:
         if any(self.requires.get(resource) != Access.WRITE for resource in self.lends):
             raise ValueError("A behavior can only lend a required write resource")
 
+        if any(self.requires.get(resource) != Access.WRITE for resource in self.yields):
+            raise ValueError("Yielding requires a write claim")
+        if set(self.yields) & (set(self.lends) | self.borrow.keys()):
+            raise ValueError("A yieldable resource cannot also participate in loans")
+        if type(self.cancel_existing) is not bool:
+            raise ValueError("cancel_existing must be a boolean")
+        if set(self.interrupt_on) - {*START_MODES, "volunteered"}:
+            raise ValueError("Unknown interaction trigger")
+        if set(self.lends) & self.borrow.keys():
+            raise ValueError("A behavior cannot lend and borrow the same resource")
+        for rules in (self.borrow, self.replace):
+            for resource, peers in rules.items():
+                if not isinstance(peers, (tuple, list)) or not all(isinstance(peer, str) and peer for peer in peers):
+                    raise ValueError(f"{resource} needs a collection of behavior names")
+
     def supported_by(self, binding, resources):
         if binding is None or not binding.claims.keys() <= resources:
             return False
@@ -41,9 +60,10 @@ class Behavior:
             # An exclusive camera driver can serve a read, but a reader cannot drive an output.
             if resource not in binding.claims or (mode == Access.WRITE and binding.claims[resource] != mode):
                 return False
-        borrowed = binding.claims.keys() & self.optional_borrow
+        interactions = binding.claims.keys() & (self.borrow.keys() | self.replace.keys())
         return (self.preconditions.keys() <= binding.checks.keys()
-                and borrowed == binding.borrow and set(self.lends) == binding.lend.keys()
+                and all(binding.claims[resource] == Access.WRITE for resource in interactions)
+                and set(self.lends) == binding.lend.keys()
                 and set(self.emits) == binding.observations.keys()
                 and set(self.handles) == binding.on_observation.keys())
 
@@ -71,6 +91,13 @@ def supported_behaviors(repertoire, bindings, resources, *, resource_map=None):
     """Select requested behaviors whose operation, resources and events the adapter supplies."""
     available = set(resources)
     mapping = resource_map or {}
+
+    def mapped_rules(rules):
+        mapped = {}
+        for role, peers in rules.items():
+            mapped.setdefault(mapping.get(role, role), []).extend(peers)
+        return {resource: tuple(dict.fromkeys(peers)) for resource, peers in mapped.items()}
+
     supported = {}
     for name, behavior in repertoire.items():
         # Two logical outputs may share one actuator. Keep the stronger claim.
@@ -81,7 +108,8 @@ def supported_behaviors(repertoire, bindings, resources, *, resource_map=None):
                 required[resource] = mode
         resolved = replace(behavior, requires=required,
                            lends=tuple(mapping.get(role, role) for role in behavior.lends),
-                           optional_borrow=tuple(mapping.get(role, role) for role in behavior.optional_borrow))
+                           yields=tuple(mapping.get(role, role) for role in behavior.yields),
+                           borrow=mapped_rules(behavior.borrow), replace=mapped_rules(behavior.replace))
         if resolved.supported_by(bindings.get(behavior.capability), available):
             supported[name] = resolved
     return supported

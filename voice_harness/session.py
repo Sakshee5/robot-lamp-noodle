@@ -92,8 +92,8 @@ def voice_binding(voice_audio, parameters):
                 session.send("face_alert", lamp_state=state)
         return True
 
-    def notice_face(observed_at):
-        session.pending_face_alert = observed_at
+    def notice_face(observation):
+        session.pending_face_alert = observation.observed_at
 
     def switch(enabled):
         session.send("return_speaker" if enabled else "lend_speaker")

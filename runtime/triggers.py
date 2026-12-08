@@ -1,11 +1,21 @@
 """Start methods a profile enables and the arguments for each automatic invocation."""
 
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from math import isfinite
+from time import monotonic
 
 
 START_MODES = ("explicit", "launch", "event", "schedule")
+
+
+@dataclass(frozen=True)
+class Observation:
+    observed_at: float = field(default_factory=monotonic)
+    payload: dict = field(default_factory=dict)
+    # A resource may change hands between collection and event admission.
+    is_current: Callable[[], bool] | None = None
 
 
 @dataclass(frozen=True)
@@ -22,7 +32,7 @@ class Schedule:
 class StartPolicy:
     explicit: bool = True
     launch: dict | None = None
-    events: dict[str, dict] = field(default_factory=dict)
+    events: dict[str, dict | None] = field(default_factory=dict)
     schedule: Schedule | None = None
 
     def __post_init__(self):
@@ -46,7 +56,8 @@ class StartPolicy:
     def automatic_arguments(self):
         if self.launch is not None:
             yield self.launch
-        yield from self.events.values()
+        # A null event route takes its arguments from the observation at delivery.
+        yield from (args for args in self.events.values() if args is not None)
         if self.schedule is not None:
             yield self.schedule.arguments
 

@@ -1,7 +1,7 @@
 from threading import Event
 from time import monotonic, sleep, time
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -51,8 +51,65 @@ class EncounterTest(TestCase):
             profile.detectMultiScale.side_effect = [[], [(1, 2, 30, 30)]]
             self.assertEqual(classifier.classify(np.zeros((80, 60, 3), np.uint8), True), ([], True))
 
+    def test_scored_and_unscored_face_selection(self):
+        frame = np.zeros((80, 60, 3), np.uint8)
+        classifier = FaceClassifier()
+        boxes = [(5, 10, 20, 30)]
+        scored = boxes, [25], [3.75]
+        with patch.object(classifier, "frontal") as frontal, patch.object(classifier, "profile") as profile:
+            frontal.detectMultiScale.return_value = boxes
+            with self.assertNoLogs("perception.face_detection", level="WARNING"):
+                target = classifier.face_target(frame)
+            frontal.detectMultiScale3.assert_not_called()
+            frontal.detectMultiScale3.return_value = scored
+            with self.assertLogs("perception.face_detection", level="DEBUG") as logs:
+                self.assertEqual(classifier.face_target(frame), target)
+            self.assertIn("locate_face | frontal=1 profile=skipped cascade weights=[3.75]", logs.output[0])
+            profile.detectMultiScale3.assert_not_called()
+            empty = (), (), ()
+            frontal.detectMultiScale3.return_value = empty
+            profile.detectMultiScale3.side_effect = [empty, scored]
+            weights = []
+            self.assertEqual(classifier.classify(frame, True, weights), ([], True))
+            self.assertEqual(weights, [3.75])
+
 
 class DetectorRunTest(TestCase):
+    def test_debug_samples_and_immediate_encounter_transitions(self):
+        timestamps = [0., .25, .5, .5, 1., 2., 3., 4., 5.]
+        times = iter(timestamps)
+
+        def read():
+            timestamp = next(times)
+            if timestamp == timestamps[-1]:
+                detector.stop.set()
+            return timestamp, timestamp
+
+        def classify(timestamp, check_profile, weights):
+            if timestamp < 1.:
+                if weights is not None:
+                    weights.append(2.5)
+                return [{"x": .5, "y": .5, "aspect": 1}], True
+            return [], check_profile and timestamp == 1.
+
+        detector = FaceDetector(read)
+        detector.sample_interval_s = 0
+        classifier = Mock()
+        classifier.classify.side_effect = classify
+        with self.assertLogs("perception.face_detection", level="DEBUG") as logs:
+            detector._sample(classifier)
+        self.assertIsNone(detector.error)
+        self.assertEqual(list(detector.drain_alert_times()), [.5])
+        self.assertEqual(classifier.classify.call_count, len(set(timestamps)))
+        messages = [record.getMessage() for record in logs.records]
+        self.assertEqual(len(messages), 8)  # Six periodic samples and two transitions.
+        self.assertIn("frontal dwell 0.0/0.5s", messages[0])
+        self.assertIn("face_alert emitted", messages[1])
+        self.assertIn("profile=detected", messages[2])
+        self.assertIn("absent 1.0/3s to re-arm", messages[4])
+        self.assertIn("ready for a new encounter", messages[-2])
+        self.assertIn("waiting for frontal face", messages[-1])
+
     def test_latest_target_expires_and_clears_on_close(self):
         detector = FaceDetector(lambda: None)
         target = {"x": .75, "y": .25, "aspect": 4/3}

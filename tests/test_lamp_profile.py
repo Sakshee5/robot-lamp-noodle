@@ -173,12 +173,22 @@ class LampProfileTest(unittest.TestCase):
                                  ("speak", "audio.output")):
             self.assertEqual(runtime.actions["run_behavior"]["behaviors"][action]["claims"], {resource: "write"})
         camera_only = Runtime(lamp_profile(hardware=MediaDevices(microphone=None, speaker=None)))
-        self.assertEqual(camera_only.profile.startup_behaviors, (("idle_motion", {}), ("detect_person", {})))
+        self.assertEqual(camera_only.profile.startup_behaviors, (("scheduler", {}), ("detect_person", {})))
         for action in ("capture_frame", "detect_person"):
             self.assertEqual(camera_only.actions["run_behavior"]["behaviors"][action]["claims"], {"camera.rgb": "read"})
-        self.assertEqual(camera_only.actions["run_behavior"]["behaviors"]["dance_gangnam"]["borrow"], [])
+        self.assertEqual(camera_only.actions["run_behavior"]["behaviors"]["dance_gangnam"]["borrow"], {})
         self.assertEqual(set(camera_only.resources()), {"lamp.motion", "lamp.led", "camera.rgb"})
         self.assertEqual(runtime.profile.behaviors.keys() - camera_only.profile.behaviors.keys(), {"record_audio", "speak", "voice_session"})
+
+    def test_single_dance_works_with_all_declared_peers_missing(self):
+        runtime = Runtime(lamp_profile(hardware=None, repertoire={"dance_gangnam": BUILTIN_BEHAVIORS["dance_gangnam"]}))
+        self.addCleanup(runtime.close)
+        entry = runtime.actions["run_behavior"]["behaviors"]["dance_gangnam"]
+        self.assertEqual((entry["borrow"], entry["replace"], entry["cancel_existing"]), ({}, {}, True))
+        first = runtime.run_behavior("dance_gangnam")
+        again = runtime.run_behavior("dance_gangnam")
+        self.assertEqual(again["status"], "RUNNING")
+        self.assertEqual(runtime.get(first["run_id"])["status"], "CANCELED")
 
     def test_missing_either_audio_endpoint_removes_voice_from_discovery_startup_and_invocation(self):
         for microphone, speaker in ((None, "default"), ("default", None), (None, None)):
@@ -195,7 +205,7 @@ class LampProfileTest(unittest.TestCase):
                 self.assertEqual("speak" in catalog["behaviors"], speaker is not None)
                 dance = catalog["behaviors"]["dance_gangnam"]
                 self.assertEqual(dance["requires"], {"lamp.motion": "write", "lamp.led": "write"})
-                self.assertEqual(dance["borrow"], ["audio.output"] if speaker is not None else [])
+                self.assertEqual(dance["borrow"], {})
 
     def test_audio_resources_alone_do_not_supply_the_duplex_operation(self):
         devices = MediaDevices(camera=None)

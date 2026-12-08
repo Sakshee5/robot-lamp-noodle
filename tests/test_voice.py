@@ -14,6 +14,7 @@ import numpy as np
 from hardware_sdk import MediaDevices
 from hardware_sdk.duplex import DuplexAudio, Resampler
 from perception.face_detection import FaceDetector
+from perception.object_tracks import Box, ObjectTracks
 from robot_profiles.lamp import lamp_profile
 from robot_sdk import Lamp
 from runtime import Runtime
@@ -115,7 +116,7 @@ class VoiceTest(TestCase):
         self.assertEqual([tool["name"] for tool in tools], ["run_behavior"])
         allowed = set(tools[0]["parameters"]["properties"]["name"]["enum"])
         self.assertTrue({"move_joints", "set_light", "blink", "greet_person"} <= allowed)
-        self.assertTrue(allowed.isdisjoint({"voice_session", "detect_person", "speak", "stop", "idle_motion"}))
+        self.assertTrue(allowed.isdisjoint({"voice_session", "detect_person", "speak", "stop", "idle_motion", "idle_shift"}))
         return run["run_id"]
 
     def behavior(self, name):
@@ -190,6 +191,66 @@ class VoiceTest(TestCase):
             self.assertEqual(self.runtime.run_behavior("capture_frame")["status"], "SUCCESS")
             self.assertEqual(self.runtime.get(voice)["status"], "RUNNING")
             self.assertTrue(self.wire.sent.empty())
+
+    def test_voice_follow_and_dance_share_motion_and_speaker(self):
+        self.runtime.close()
+        tracks = ObjectTracks()
+        devices = MediaDevices()
+        with patch.object(devices._camera, "open"), patch("robot_profiles.lamp.ObjectDetector") as make:
+            make.return_value.tracks = tracks
+            self.runtime = Runtime(lamp_profile(Lamp(lambda: self.now), hardware=devices, object_model="weights.onnx"))
+        self.addCleanup(self.runtime.close)
+        voice = self.runtime.run_behavior("voice_session")["run_id"]
+        tools = self.event("session.start")["session"]["delegation"]["responses"]["tools"]
+        self.assertEqual([tool["name"] for tool in tools], ["run_behavior", "cancel_run"])
+        names = tools[0]["parameters"]["properties"]["name"]["enum"]
+        self.assertTrue({"locate_object", "follow_object"} <= set(names))
+        self.assertNotIn("capture_frame", names)
+        self.assertNotIn("detect_objects", names)
+
+        def call(call_id, name, values):
+            self.wire.tool(call_id, name, values)
+            return json.loads(self.event("response.item.create")["item"]["output"])
+
+        tracks.update(monotonic(), 1.5, [Box("cell phone", .3, .4, .2, .2)])
+        locate = call("where", "run_behavior", {"name": "locate_object", "arguments": {"object": "cell phone"}})
+        follow = call("light", "run_behavior", {"name": "follow_object", "arguments": {
+            "object": "cell phone", "track_id": locate["target"]["track_id"]}})
+        self.assertEqual(follow["status"], "RUNNING")
+        for args in ({}, {"user_requested": False}):
+            greet = call("social" + str(len(args)), "run_behavior", {"name": "greet_person", **args})
+            self.assertEqual(greet["error"]["code"], "RESOURCE_BUSY")
+        tracks.update(monotonic(), 1.5, [Box("cell phone", .3, .4, .2, .2)])
+        dance = call("dance", "run_behavior", {"name": "dance_gangnam", "user_requested": True})["run_id"]
+        owners = self.runtime.resources()
+        self.assertEqual(owners["lamp.motion"], owners["audio.output"])
+        self.assertEqual(owners["lamp.motion"], {dance: "write"})
+        for index, song in enumerate(("dance_uptown_funk", "dance_uptown_funk")):
+            cursor = self.runtime.activity()["sequence"]
+            successor = call("switch-" + str(index), "run_behavior", {"name": song, "user_requested": True})
+            self.assertEqual(successor["status"], "RUNNING")
+            self.assertEqual(self.runtime.get(dance)["status"], "CANCELED")
+            dance = successor["run_id"]
+            events = self.runtime.activity(cursor)["events"]
+            self.assertEqual({(e["resource"], e["lender_run_id"]) for e in events if e["kind"] == "inherited"},
+                             {("audio.output", voice), ("lamp.motion", follow["run_id"])})
+            self.assertFalse(any(e["kind"] in ("returned", "lent") for e in events))
+            self.assertEqual(self.runtime.resources()["audio.output"], {dance: "write"})
+            self.assertEqual(self.runtime.resources()["lamp.motion"], {dance: "write"})
+        color = call("color", "run_behavior", {"name": "set_light", "arguments": {"brightness": .5},
+                                               "user_requested": True})
+        self.assertEqual(color["error"]["owners"], {"lamp.led": [dance]})
+        denied = call("wrong", "cancel_run", {"run_id": dance})
+        self.assertEqual(denied["status"], "FAILED")
+        tracks.update(monotonic(), 1.5, [Box("cell phone", .38, .4, .2, .2)])
+        self.runtime.cancel(dance)
+        owners = self.runtime.resources()
+        self.assertEqual(owners["lamp.motion"], {follow["run_id"]: "write"})
+        self.assertEqual(owners["audio.output"], {voice: "write"})
+        self.assertEqual(self.runtime.state()["aim_target"]["x"], .38)
+        stopped = call("stop-following", "cancel_run", {"run_id": follow["run_id"]})
+        self.assertEqual(stopped["status"], "CANCELED")
+        self.assertFalse(self.runtime.resources()["lamp.motion"])
 
     def test_opt_in_visual_request_returns_image_then_aims_and_corrects(self):
         self.runtime.close()
@@ -307,7 +368,7 @@ class VoiceTest(TestCase):
             self.addCleanup(self.runtime.close)
             voice = self.start_voice()
             detector = self.runtime.run_behavior("detect_person")
-            self.runtime.run_behavior("idle_motion")
+            self.runtime.run_behavior("scheduler")
             self.now += 60
             self.assertEqual(self.runtime.state()["motion"], "idle_shift")
             drain.return_value = [monotonic()]
@@ -355,7 +416,7 @@ class VoiceTest(TestCase):
         owner = self.start_voice()
         self.send_audio()
         self.until(lambda: np.any(self.render()))
-        self.wire.tool("dance-call", "run_behavior", {"name": "dance_gangnam"})
+        self.wire.tool("dance-call", "run_behavior", {"name": "dance_gangnam", "user_requested": True})
         item = self.event("response.item.create")["item"]
         self.assertEqual(item["call_id"], "dance-call")
         child = json.loads(item["output"])
@@ -528,25 +589,36 @@ class VoiceTest(TestCase):
         light = ("set_light", {"brightness": 0.4})
         nod = ("nod", {})
 
-        def profile_with_startup(hardware, visual_grounding):
-            profile = lamp_profile(hardware=hardware, visual_grounding=visual_grounding)
+        def profile_with_startup(hardware, visual_grounding, object_model):
+            profile = lamp_profile(hardware=hardware, visual_grounding=visual_grounding, object_model=object_model)
             return replace(profile, starts={"set_light": StartPolicy(launch=light[1]), **profile.starts,
                                             "nod": StartPolicy(launch={})})
 
-        idle = ("idle_motion", {})
+        scheduler = ("scheduler", {})
         detect = ("detect_person", {})
-        for arguments, expected in [([], [light, idle, ("voice_session", {}), detect, nod]),
-                                    (["--no-voice"], [light, idle, detect, nod]),
-                                    (["--camera", "none"], [light, idle, ("voice_session", {}), nod]),
-                                    (["--microphone", "none"], [light, idle, detect, nod])]:
-            with self.subTest(arguments=arguments), patch("runtime.__main__.RuntimeServer") as server, \
+        for arguments, expected in [([], [light, scheduler, ("voice_session", {}), detect, nod]),
+                                    (["--no-voice", "--debug-face"], [light, scheduler, detect, nod]),
+                                    (["--debug-yolo", "--object-model", __file__], [light, scheduler, ("voice_session", {}),
+                                                                    ("detect_objects", {}), detect, nod]),
+                                    (["--camera", "none"], [light, scheduler, ("voice_session", {}), nod]),
+                                    (["--microphone", "none", "--debug-yolo", "--debug-face"], [light, scheduler, detect, nod])]:
+            with self.subTest(arguments=arguments), patch("runtime.__main__.DEFAULT_MODEL", is_file=lambda: False), \
+                    patch("runtime.__main__.RuntimeServer") as server, \
                     patch("runtime.__main__.Runtime") as make_runtime, patch("builtins.print"), \
                     patch.dict("runtime.__main__.PROFILES", test_robot=(profile_with_startup, lambda: model)), \
                     patch("sys.argv", ["runtime", "--profile", "test_robot", *arguments]), \
-                    patch("runtime.__main__.logging"), patch("signal.signal"):
+                    patch("runtime.__main__.logging") as logging, patch("signal.signal"):
                 model = object()
+                loggers = {}
+                logging.getLogger.side_effect = lambda name: loggers.setdefault(name, Mock())
                 runtime = server.return_value.__enter__.return_value.runtime
                 main()
+                for flag, detector in [("--debug-yolo", "perception.object_detection"),
+                                       ("--debug-face", "perception.face_detection")]:
+                    if flag in arguments:
+                        loggers[detector].setLevel.assert_called_once_with(logging.DEBUG)
+                    else:
+                        self.assertNotIn(detector, loggers)
                 self.assertEqual(server.call_args.args, (("127.0.0.1", 8765), make_runtime.return_value, model))
                 reader = server.call_args.kwargs["latest_frame"]
                 self.assertEqual(callable(reader), "--camera" not in arguments)

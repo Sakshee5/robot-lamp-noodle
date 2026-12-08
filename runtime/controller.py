@@ -25,8 +25,7 @@ class Runtime:
         self.profile = profile
         self.actions = profile.action_catalog()
         self._activity = RunActivity()
-        self._board = ResourceBoard(profile.resources, self._activity.handoff,
-                                    clock=profile.clock, on_idle=self._activity.record)
+        self._board = ResourceBoard(profile.resources, self._activity.handoff, clock=profile.clock)
         self._lock = Lock()
         self._active = {}
         self._history = OrderedDict()
@@ -61,10 +60,12 @@ class Runtime:
 
     def _record_observations(self, run):
         for kind, drain in run.binding.observations.items():
-            for observed_at in drain():
+            for observation in drain(self.profile.clock(), self._board):
                 # Preserve the capture time even when the host refreshes late.
-                self._activity.record(run.run_id, kind, timestamp=time() - (monotonic() - observed_at))
-                self._observations.append((kind, observed_at, run.run_id))
+                details = {"payload": deepcopy(observation.payload)} if observation.payload else {}
+                self._activity.record(run.run_id, kind, timestamp=time() - (monotonic() - observation.observed_at),
+                                      **details)
+                self._observations.append((kind, observation, run.run_id))
 
     def on_exit_running(self, machine):
         # A worker can emit a final observation while its cancel callback joins it.
@@ -89,11 +90,11 @@ class Runtime:
                 started, name = run.pending_phases.popleft()
                 self._activity.record(run.run_id, "phase_started", phase=name, timestamp=time() - (now - started))
 
-    def _deliver(self, run, kind, observed_at):
+    def _deliver(self, run, kind, observation):
         handler = run.binding.on_observation.get(kind)
         if handler:
             try:
-                handler(observed_at)
+                handler(observation)
             except Exception as exc:
                 self._fail(run, exc)
                 self._archive(run)
@@ -101,21 +102,27 @@ class Runtime:
     def _dispatch_observations(self):
         # Process a snapshot so an event emitted by a new run waits for the next tick.
         observations, self._observations = self._observations, []
-        for kind, observed_at, source in observations:
+        for kind, observation, source in observations:
+            if observation.is_current and (source not in self._active or not observation.is_current()):
+                continue
+            observed_at = observation.observed_at
             active_names = {run.arguments.get("name") for run in self._active.values()}
             for run in self._active_runs():
                 if observed_at >= run.observations_since:
-                    self._deliver(run, kind, observed_at)
+                    self._deliver(run, kind, observation)
             for name, arguments in self._event_starts.get(kind, ()):
                 if name in active_names:
                     continue
-                result = self._start("run_behavior", {"name": name, "arguments": arguments},
+                if observation.is_current and (source not in self._active or not observation.is_current()):
+                    break
+                values = observation.payload if arguments is None else arguments
+                result = self._start("run_behavior", {"name": name, "arguments": values},
                                      trigger="event", parent_run_id=source, event=kind)
                 run = self._active.get(result["run_id"])
                 if run:
                     # The triggering observation predates this new run by construction.
                     run.observations_since = min(run.observations_since, observed_at)
-                    self._deliver(run, kind, observed_at)
+                    self._deliver(run, kind, observation)
 
     def _run_schedules(self):
         now = self.profile.clock()
@@ -155,7 +162,7 @@ class Runtime:
 
     def _refresh(self, *, allow_starts=True):
         if self._closed:
-            return self.profile.state()
+            return
         state = self.profile.state()
         for run in self._active_runs():
             try:
@@ -168,11 +175,10 @@ class Runtime:
             if run.is_terminated:
                 self._archive(run)
         if not allow_starts:
-            return state
+            return
         if self._observations or self._schedules:
             self._dispatch_observations()
             self._run_schedules()
-            state = self.profile.state()
         # Service device-originated requests after reconciling terminal outcomes.
         for run in self._active_runs():
             if run.binding.service is not None:
@@ -183,8 +189,6 @@ class Runtime:
                     if not run.is_terminated:
                         self._fail(run, exc)
                         self._archive(run)
-                state = self.profile.state()
-        return state
 
     def _fail(self, run, exc, *, code="EXECUTION_FAILED"):
         reason = exception_reason(exc)
@@ -200,7 +204,8 @@ class Runtime:
 
     def state(self):
         with self._lock:
-            return self._refresh()
+            self._refresh()
+            return self.profile.state()
 
     def resources(self):
         with self._lock:
@@ -222,16 +227,25 @@ class Runtime:
             self._refresh()
             return self._lookup(run_id)
 
-    def _cancel(self, run, reason):
+    def _cancel(self, run, reason, *, yielding=False, handoff=None):
         try:
             self._record_phases(run)
             run.cancel_work()
         except Exception as exc:
+            if yielding:
+                # Keep the owner alive if its driver fails to freeze.
+                raise
             run.record_failure(f"Could not cancel SDK work: {exception_reason(exc)}")
-            run.fail()
+            run.fail(handoff=handoff)
         else:
-            run.cancel(reason=reason)
+            run.cancel(reason=reason, handoff=handoff)
         return self._archive(run)
+
+    def _retire(self, run_id, *, successor, yielding=False, handoff=None):
+        reason = f"after yielding to {successor}" if yielding else f"by {successor}"
+        result = self._cancel(self._active[run_id], reason, yielding=yielding, handoff=handoff)
+        if result["error"]:
+            raise RuntimeError(result["message"])
 
     def _cancel_all(self, reason):
         for run in self._active_runs():
@@ -240,10 +254,13 @@ class Runtime:
 
     def cancel(self, run_id):
         with self._lock:
-            self._refresh()
-            if run_id in self._active:
-                return self._cancel(self._active[run_id], "by request")
-            return self._lookup(run_id)
+            self._refresh(allow_starts=False)
+            return self._cancel_by_id(run_id)
+
+    def _cancel_by_id(self, run_id):
+        if run_id in self._active:
+            return self._cancel(self._active[run_id], "by request")
+        return self._lookup(run_id)
 
     def run_behavior(self, name, arguments=None):
         request = {"name": name}
@@ -262,22 +279,73 @@ class Runtime:
             self._refresh(allow_starts=action != "stop")
             return self._execute(action, arguments)
 
-    def _execute(self, action, arguments, *, parent_run_id=None, call_id=None):
+    def _execute(self, action, arguments, *, parent_run_id=None, call_id=None, user_requested=True):
         if parent_run_id is not None and parent_run_id not in self._active:
             raise ValueError("Requesting run has ended")
         validate(arguments, self.actions[action]["parameters"])
-        return self._start(action, arguments, trigger="explicit", parent_run_id=parent_run_id, call_id=call_id)
+        if action == "cancel_run":
+            return self._cancel_by_id(arguments["run_id"])
+        trigger = "explicit" if user_requested else "volunteered"
+        return self._start(action, arguments, trigger=trigger, parent_run_id=parent_run_id, call_id=call_id)
+
+    def _continue_matching(self, name, binding, arguments, interaction, call_id):
+        if not interaction or not interaction.cancel_existing or not binding.matches_active:
+            return None
+        existing = self._active_behavior(name)
+        if existing is None or not binding.matches_active(arguments):
+            return None
+        borrowers = self._board.borrowers_of(existing.run_id)
+        for resource, owner in borrowers.items():
+            if self._active[owner].arguments.get("name") not in interaction.replace.get(resource, ()):
+                return None  # Ordinary admission reports the blocking borrower.
+        for owner in dict.fromkeys(borrowers.values()):
+            self._retire(owner, successor=name)
+        self._activity.record(existing.run_id, "reused", request_call_id=call_id)
+        return {**existing.snapshot(), "reused": True, "message": f"Continuing the existing {name} run."}
 
     def _start(self, action, arguments, *, trigger, parent_run_id=None, call_id=None, event=None):
         name = arguments["name"] if action == "run_behavior" else action
         if action == "run_behavior":
-            chart, binding, cycles, sdk_arguments = self.profile.resolve(name, arguments.get("arguments", {}))
+            try:
+                chart, binding, cycles, sdk_arguments = self.profile.resolve(name, arguments.get("arguments", {}))
+            except ValueError as exc:
+                if trigger != "event":
+                    raise
+                binding = self.profile.bindings[self.profile.behaviors[name].capability]
+                run = Run(action, arguments, binding, 1, {}, self._board)
+                self._activity.begin(run, name, parent_run_id, call_id, trigger, event)
+                run.record_failure(exception_reason(exc), code="INVALID_EVENT_ARGUMENTS")
+                run.fail()
+                return self._archive(run)
         else:
             chart, binding, cycles, sdk_arguments = Run, self.profile.bindings[action], 1, arguments
         run = chart(action, arguments, binding, cycles, sdk_arguments, self._board)
-        self._activity.begin(run, name, parent_run_id, call_id, trigger, event)
+        behavior = self.profile.behaviors.get(name) if action == "run_behavior" else None
+        interaction = behavior if behavior and trigger in behavior.interrupt_on else None
         try:
-            run.admit(self._active.values())
+            if binding.prepare:
+                run.sdk_arguments = binding.prepare(run.sdk_arguments)
+            reused = self._continue_matching(name, binding, run.sdk_arguments, interaction, call_id)
+            if reused:
+                return reused
+        except Exception as exc:
+            self._activity.begin(run, name, parent_run_id, call_id, trigger, event)
+            logging.getLogger(__name__).exception("Could not prepare %s", name)
+            run.record_failure(exception_reason(exc))
+            run.fail()
+            return self._archive(run)
+
+        self._activity.begin(run, name, parent_run_id, call_id, trigger, event)
+        preconditions = behavior.preconditions if behavior else {}
+        record = partial(self._activity.record, run.run_id)
+        try:
+            if interaction and (interaction.replace or interaction.cancel_existing):
+                run.check_preconditions(preconditions, record)
+                if run.is_terminated:
+                    return self._archive(run)
+                preconditions = {}
+            run.admit(self._active.values(), interaction, partial(self._retire, successor=name),
+                      yields=behavior.yields if behavior else ())
         except Exception as exc:
             # A current owner failed to yield. The requesting run has no SDK work to cancel.
             logging.getLogger(__name__).exception("Could not admit run %s", run.run_id)
@@ -290,9 +358,8 @@ class Runtime:
         self._activity.record(run.run_id, "admitted")
 
         try:
-            if action == "run_behavior":
-                run.check_preconditions(self.profile.behaviors[name].preconditions,
-                                        partial(self._activity.record, run.run_id))
+            if preconditions:
+                run.check_preconditions(preconditions, record)
                 if run.is_terminated:
                     return self._archive(run)
             if action == "stop":

@@ -64,6 +64,22 @@ class RobotProfile:
         behavior = self.behaviors[name]
         return behavior.resolve(self.bindings[behavior.capability], arguments)
 
+    def _available_peers(self, name, claims, rules, *, loan=False):
+        result = {}
+        for resource, peers in rules.items():
+            if resource not in claims:
+                continue
+            available = []
+            for peer in peers:
+                if peer == name or peer not in self.behaviors:
+                    continue
+                binding = self.bindings.get(self.behaviors[peer].capability)
+                if binding and resource in (binding.lend if loan else binding.claims):
+                    available.append(peer)
+            if available:
+                result[resource] = sorted(available)
+        return result
+
     def action_catalog(self):
         for name, binding in self.bindings.items():
             check_schema(binding.parameters, name)
@@ -96,9 +112,12 @@ class RobotProfile:
             entries[name] = {
                 "capability": behavior.capability, "description": binding.description,
                 "parameters": deepcopy(behavior.parameters(binding)), "cycles": behavior.cycles,
-                "claims": dict(binding.claims), "lend": sorted(binding.lend), "borrow": sorted(binding.borrow),
+                "claims": dict(binding.claims), "lend": sorted(binding.lend), "yields": sorted(behavior.yields),
+                "borrow": self._available_peers(name, binding.claims, behavior.borrow, loan=True),
+                "replace": self._available_peers(name, binding.claims, behavior.replace),
+                "cancel_existing": behavior.cancel_existing, "interrupt_on": list(behavior.interrupt_on),
                 "statechart": behavior.statechart.__name__, "continuous": behavior.continuous,
-                "requires": dict(behavior.requires), "optional_borrow": list(behavior.optional_borrow),
+                "requires": dict(behavior.requires),
                 "preconditions": deepcopy(behavior.preconditions),
                 "emits": sorted(binding.observations), "handles": sorted(binding.on_observation),
                 "on_startup": policy.launch is not None, "start_modes": list(behavior.start_modes),

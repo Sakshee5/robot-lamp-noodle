@@ -49,17 +49,35 @@ class Run(StateChart):
         self.pending_phases = deque()
         super().__init__()
 
-    def acquire(self, peers):
-        # Distinct bindings can read one camera. Each binding has one operation slot.
-        if peers:
-            conflicts = {resource: peers for resource, mode in self.claims.items() if mode == Access.READ}
+    def acquire(self, active_runs, behavior, retire, yields):
+        names = {run.run_id: run.arguments.get("name") for run in active_runs}
+        name = self.arguments.get("name")
+        peers = [run.run_id for run in active_runs if run.binding is self.binding]
+        replacing = set()
+        borrow = {}
+        if behavior is not None:
+            replacing = self.board.replacement_ids(self.claims, behavior.replace, names)
+            replacing = {owner for owner in replacing if names[owner] != name}
+            if behavior.cancel_existing:
+                replacing.update(owner for owner in peers if names[owner] == name)
+            borrow = {resource: {owner for owner, peer in names.items() if peer in allowed}
+                      for resource, allowed in behavior.borrow.items()}
+        # SDK readers share between bindings. Each individual reader has one operation slot.
+        remaining = [peer for peer in peers if peer not in replacing]
+        if remaining:
+            conflicts = {resource: remaining for resource, mode in self.claims.items() if mode == Access.READ}
             if conflicts:
                 return conflicts
-        return self.board.acquire(self.run_id, self.claims, self.binding.lend, self.binding.borrow)
+        # Lenders precede their borrowers in admission order.
+        victims = [owner for owner in names if owner in replacing]
+        return self.board.acquire(self.run_id, self.claims, self.binding.lend, borrow, victims, retire, yields=yields)
 
-    def admit(self, active_runs):
-        peers = [run.run_id for run in active_runs if run.binding is self.binding]
-        conflicts = self.acquire(peers)
+    def admit(self, active_runs, behavior=None, retire=None, *, yields=()):
+        if not self.claims and any(run.binding is self.binding for run in active_runs):
+            self.record_failure("This operation is already running.", code="ALREADY_RUNNING")
+            self.fail()
+            return
+        conflicts = self.acquire(active_runs, behavior, retire, yields)
         if conflicts:
             self.error = {"code": "RESOURCE_BUSY", "owners": conflicts}
             self.fail()
@@ -111,8 +129,8 @@ class Run(StateChart):
             state = profile.state()
         return state
 
-    def on_exit_running(self):
-        self.failed_returns = self.board.release(self.run_id)
+    def on_exit_running(self, handoff=None):
+        self.failed_returns = self.board.release(self.run_id, handoff=handoff, behavior=self.arguments.get("name"))
         for reasons in self.failed_returns.values():
             for reason in reasons:
                 self.record_failure(reason, code="RESOURCE_RETURN_FAILED")

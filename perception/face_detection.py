@@ -1,11 +1,21 @@
 """Detect frontal-face encounters in timestamped camera frames."""
 
+import logging
 from collections import deque
 from pathlib import Path
 from threading import Event, Thread
 from time import monotonic
 
 import cv2
+
+
+logger = logging.getLogger(__name__)
+
+
+def _debug_faces(targets, present, check_profile, weights):
+    profile = "skipped" if targets or not check_profile else "detected" if present else "absent"
+    scores = ", ".join(f"{w:.2f}" for w in weights) or "none"
+    return f"frontal={len(targets)} profile={profile} cascade weights=[{scores}]"
 
 
 class Encounter:
@@ -43,6 +53,15 @@ class Encounter:
         self.latched = True
         return True
 
+    def debug_state(self):
+        if self.latched:
+            if self.absent_since is None:
+                return "already alerted"
+            return f"absent {self.last_sample - self.absent_since:.1f}/{self.absence_s:g}s to re-arm"
+        if self.frontal_since is not None:
+            return f"frontal dwell {self.last_sample - self.frontal_since:.1f}/{self.dwell_s:g}s"
+        return "waiting for frontal face"
+
 
 class FaceClassifier:
     def __init__(self):
@@ -65,22 +84,30 @@ class FaceClassifier:
         return cv2.equalizeHist(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY))
 
     @staticmethod
-    def _boxes(cascade, image):
-        return cascade.detectMultiScale(image, scaleFactor=1.1, minNeighbors=5, minSize=(24, 24))
+    def _boxes(cascade, image, weights):
+        options = dict(scaleFactor=1.1, minNeighbors=5, minSize=(24, 24))
+        if weights is None:
+            return cascade.detectMultiScale(image, **options)
+        boxes, _, level_weights = cascade.detectMultiScale3(image, outputRejectLevels=True, **options)
+        weights.extend(level_weights)
+        return boxes
 
     def face_target(self, frame):
-        targets, _ = self.classify(frame, check_profile=False)
+        weights = [] if logger.isEnabledFor(logging.DEBUG) else None
+        targets, present = self.classify(frame, check_profile=False, weights=weights)
+        if weights is not None:
+            logger.debug("locate_face | %s", _debug_faces(targets, present, False, weights))
         if len(targets) != 1:
             raise ValueError(f"Expected one frontal face, detected {len(targets)}")
         return targets[0]
 
-    def classify(self, frame, check_profile):
+    def classify(self, frame, check_profile, weights=None):
         gray = self._gray(frame)
         aspect = frame.shape[1] / frame.shape[0]
         targets = [{"x": float(x + w / 2) / gray.shape[1], "y": float(y + h / 2) / gray.shape[0],
-                    "aspect": aspect} for x, y, w, h in self._boxes(self.frontal, gray)]
-        present = bool(targets) or (check_profile and (len(self._boxes(self.profile, gray)) > 0
-                                    or len(self._boxes(self.profile, cv2.flip(gray, 1))) > 0))
+                    "aspect": aspect} for x, y, w, h in self._boxes(self.frontal, gray, weights)]
+        present = bool(targets) or (check_profile and (len(self._boxes(self.profile, gray, weights)) > 0
+                                    or len(self._boxes(self.profile, cv2.flip(gray, 1), weights)) > 0))
         return targets, present
 
 
@@ -107,14 +134,24 @@ class FaceDetector:
 
     def _sample(self, classifier):
         encounter = Encounter()
+        next_debug_at = float("-inf")
         try:
             while not self.stop.is_set():
                 timestamp, frame = self.read_frame()
                 if encounter.last_sample is None or timestamp > encounter.last_sample:
-                    targets, present = classifier.classify(frame, encounter.latched)
+                    was_latched = encounter.latched
+                    weights = [] if timestamp >= next_debug_at and logger.isEnabledFor(logging.DEBUG) else None
+                    targets, present = classifier.classify(frame, was_latched, weights=weights)
                     self.face_sample = (timestamp, targets[0]) if len(targets) == 1 else None
                     if encounter.observe(timestamp, bool(targets), present):
                         self.pending_alerts.append(timestamp)
+                        logger.debug("detect_person | face_alert emitted")
+                    elif was_latched and not encounter.latched:
+                        logger.debug("detect_person | ready for a new encounter")
+                    if weights is not None:
+                        logger.debug("detect_person | %s | %s", _debug_faces(targets, present, was_latched, weights),
+                                     encounter.debug_state())
+                        next_debug_at = timestamp + 1.
                 self.stop.wait(self.sample_interval_s)
         except Exception as exc:
             self.face_sample = None

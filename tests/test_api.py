@@ -102,11 +102,9 @@ class ApiTest(unittest.TestCase):
             behavior = next(tool for tool in json.load(response) if tool["name"] == "run_behavior")
         self.assertEqual(behavior["behaviors"]["neutral"]["claims"], {"lamp.motion": "write"})
         nod = self.action("run_behavior", name="nod")
-        with self.assertRaises(HTTPError) as raised:
-            self.action("run_behavior", name="neutral")
-        with raised.exception as response:
-            self.assertEqual(response.code, 409)
-        self.action("cancel_run", run_id=nod["run_id"])
+        self.assertEqual(self.action("run_behavior", name="neutral")["status"], "SUCCESS")
+        with self.request("/api/v1/runs/" + nod["run_id"]) as response:
+            self.assertEqual(json.load(response)["status"], "CANCELED")
         self.action("run_behavior", name="pulse", arguments={"cycles": 1})
         # The fixed clock kept the nod at its starting pose.
         run = self.action("run_behavior", name="neutral")
@@ -309,12 +307,12 @@ class ApiTest(unittest.TestCase):
             tools = {tool["name"]: tool for tool in json.load(response)}
         behavior = tools["run_behavior"]
         self.assertEqual(behavior["behaviors"]["voice_session"]["lend"], ["audio.output"])
-        self.assertEqual(behavior["behaviors"]["voice_session"]["borrow"], [])
-        self.assertEqual(behavior["behaviors"]["speak"]["borrow"], [])
+        self.assertEqual(behavior["behaviors"]["voice_session"]["borrow"], {})
+        self.assertEqual(behavior["behaviors"]["speak"]["borrow"], {})
         self.assertEqual(behavior["behaviors"]["greet_person"]["lend"], [])
-        self.assertEqual(behavior["behaviors"]["greet_person"]["borrow"], [])
+        self.assertEqual(behavior["behaviors"]["greet_person"]["borrow"], {})
         for dance in ("dance_gangnam", "dance_uptown_funk", "dance_stayin_alive"):
-            self.assertEqual(behavior["behaviors"][dance]["borrow"], ["audio.output"])
+            self.assertEqual(behavior["behaviors"][dance]["borrow"], {"audio.output": ["voice_session"]})
         self.assertIn("greet_person", behavior["parameters"]["properties"]["name"]["enum"])
         advertised = behavior["behaviors"]["greet_person"]["claims"]
         self.assertEqual(advertised, {"lamp.motion": "write", "lamp.led": "write"})
@@ -341,13 +339,15 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(set(tools), {"run_behavior", "stop", "cancel_run"})
         behaviors = tools["run_behavior"]["behaviors"]
         self.assertEqual({name for name, entry in behaviors.items() if entry["on_startup"]},
-                         {"idle_motion", "detect_person", "voice_session"})
+                         {"scheduler", "detect_person", "voice_session"})
         self.assertEqual(behaviors["detect_person"]["emits"], ["face_alert"])
         self.assertEqual(behaviors["voice_session"]["handles"], ["face_alert"])
         self.assertEqual(behaviors["blink"]["emits"], [])
         self.assertEqual(behaviors["acknowledge"]["capability"], "nod")
         self.assertEqual(behaviors["acknowledge"]["cycles"], 3)
-        self.assertEqual(behaviors["idle_motion"]["statechart"], "IdleMotion")
+        self.assertFalse(behaviors["idle_motion"]["continuous"])
+        self.assertEqual(behaviors["scheduler"]["emits"], ["idle_motion_due"])
+        self.assertEqual(behaviors["idle_motion"]["enabled_starts"]["event"], {"idle_motion_due": None})
 
     def test_errors(self):
         for path, data, media, code in [

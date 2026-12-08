@@ -3,6 +3,7 @@ from dataclasses import replace
 from unittest.mock import Mock
 
 from contracts.action_schema import fields
+from contracts.preconditions import CheckResult
 from contracts.resource_names import BODY_MOTION
 from runtime import Runtime
 from runtime.behaviors.definition import Behavior, supported_behaviors
@@ -10,7 +11,7 @@ from runtime.behaviors.catalog import BUILTIN_BEHAVIORS
 from runtime.bindings import Binding
 from runtime.profile import RobotProfile
 from runtime.resources import Access
-from runtime.triggers import StartPolicy
+from runtime.triggers import Schedule, StartPolicy
 
 
 class RuntimeProfileTest(unittest.TestCase):
@@ -25,8 +26,8 @@ class RuntimeProfileTest(unittest.TestCase):
                                          Mock(return_value=True), Mock(), lend={resource: switch})
             behaviors[resource] = Behavior(resource, requires=claims, lends=(resource,))
         claims = dict.fromkeys(switches, Access.WRITE)
-        bindings["borrow"] = Binding("Borrow", fields({}), claims, Mock(), Mock(), Mock(), borrow=frozenset(claims))
-        behaviors["borrow"] = Behavior("borrow", requires=claims, optional_borrow=tuple(claims))
+        bindings["borrow"] = Binding("Borrow", fields({}), claims, Mock(), Mock(), Mock())
+        behaviors["borrow"] = Behavior("borrow", requires=claims, borrow={resource: (resource,) for resource in claims})
         runtime = Runtime(RobotProfile(lambda: 0, dict, tuple(claims), bindings, behaviors))
         self.addCleanup(runtime.close)
         owners = {name: runtime.run_behavior(name)["run_id"] for name in switches}
@@ -40,6 +41,118 @@ class RuntimeProfileTest(unittest.TestCase):
                                                "last": {owners["last"]: "write"}})
         self.assertEqual([call.args for call in switches["first"].call_args_list], [(False,), (True,)])
         bindings["borrow"].start.assert_not_called()
+
+    def test_replacement_checks_the_original_lender_and_every_new_claim(self):
+        motion = {"joints": Access.WRITE}
+        light = {"lamp": Access.WRITE}
+        switch = Mock()
+        rules = {
+            "tracking": Behavior("tracking", requires=motion, lends=("joints",)),
+            "other_tracker": Behavior("other_tracker", requires=motion, lends=("joints",)),
+            "first": Behavior("first", requires=motion, borrow={"joints": ("tracking",)}),
+            "wrong_peer": Behavior("wrong_peer", requires=motion, replace={"joints": ("first",)},
+                                   borrow={"joints": ("other_tracker",)}),
+            "second": Behavior("second", requires={**motion, **light}, replace={"joints": ("first",)},
+                               borrow={"joints": ("tracking",)}),
+            "light": Behavior("light", requires=light),
+        }
+        bindings = {name: Binding(name, fields({}), spec.requires, Mock(return_value=None), Mock(return_value=True),
+                                  Mock(), lend={resource: switch for resource in spec.lends})
+                    for name, spec in rules.items()}
+        runtime = Runtime(RobotProfile(lambda: 0, dict, ("joints", "lamp"), bindings, rules))
+        self.addCleanup(runtime.close)
+        tracking = runtime.run_behavior("tracking")["run_id"]
+        first = runtime.run_behavior("first")["run_id"]
+        self.assertEqual(runtime.run_behavior("wrong_peer")["error"]["owners"], {"joints": [tracking]})
+        light = runtime.run_behavior("light")["run_id"]
+        self.assertEqual(runtime.run_behavior("second")["error"]["owners"], {"lamp": [light]})
+        bindings["first"].cancel.assert_not_called()
+        switch.assert_called_once_with(False)
+        runtime.cancel(light)
+        bindings["second"].start.side_effect = OSError("driver offline")
+        with self.assertLogs("runtime.controller"):
+            failed = runtime.run_behavior("second")
+        self.assertEqual(failed["error"]["code"], "EXECUTION_FAILED")
+        self.assertEqual(runtime.get(first)["status"], "CANCELED")
+        self.assertEqual(runtime.resources(), {"joints": {tracking: "write"}, "lamp": {}})
+        self.assertEqual([c.args for c in switch.call_args_list], [(False,), (True,)])
+
+    def test_yielding_a_run_transfers_its_other_loan_only_after_its_driver_stops(self):
+        motion = {"joints": Access.WRITE}
+        both = {**motion, "speaker": Access.WRITE}
+        switch = Mock()
+        tracking = Binding("Track", fields({}), motion, Mock(return_value=None), Mock(return_value=True),
+                           Mock(), lend={"joints": switch})
+        lower = Binding("Audio gesture", fields({}), both, Mock(return_value=None), Mock(return_value=True),
+                        Mock(side_effect=OSError("cannot stop")))
+        upper = replace(lower, start=Mock(return_value=None), cancel=Mock())
+        borrow = {"joints": ("tracking",)}
+        rules = {"tracking": Behavior("tracking", requires=motion, lends=("joints",)),
+                 "lower": Behavior("lower", requires=both, yields=("speaker",), borrow=borrow),
+                 "upper": Behavior("upper", requires=both, borrow=borrow)}
+        runtime = Runtime(RobotProfile(lambda: 0, dict, tuple(both),
+                                       {"tracking": tracking, "lower": lower, "upper": upper}, rules))
+        self.addCleanup(runtime.close)
+        owner = runtime.run_behavior("tracking")["run_id"]
+        outgoing = runtime.run_behavior("lower")["run_id"]
+        with self.assertLogs("runtime.controller"):
+            self.assertEqual(runtime.run_behavior("upper")["status"], "FAILED")
+        self.assertEqual(runtime.resources()["joints"], {outgoing: "write"})
+        upper.start.assert_not_called()
+        lower.cancel.side_effect = None
+        incoming = runtime.run_behavior("upper")
+        self.assertEqual(incoming["status"], "RUNNING")
+        self.assertEqual(runtime.get(outgoing)["status"], "CANCELED")
+        switch.assert_called_once_with(False)
+        runtime.cancel(incoming["run_id"])
+        self.assertEqual(runtime.resources()["joints"], {owner: "write"})
+
+    def test_failed_retirement_returns_the_inherited_loan_without_starting_the_successor(self):
+        claims = {"joints": Access.WRITE}
+        switch = Mock()
+        tracking = Binding("Tracking", fields({}), claims, Mock(return_value=None), Mock(return_value=True),
+                           Mock(), lend={"joints": switch})
+        dance = Binding("Dance", fields({}), claims, Mock(return_value=None), Mock(return_value=True),
+                        Mock(side_effect=OSError("could not stop playback")))
+        rules = {"tracking": Behavior("tracking", requires=claims, lends=("joints",)),
+                 "dance": Behavior("dance", requires=claims, borrow={"joints": ("tracking",)}, cancel_existing=True)}
+        runtime = Runtime(RobotProfile(lambda: 0, dict, ("joints",), {"tracking": tracking, "dance": dance}, rules))
+        self.addCleanup(runtime.close)
+        lender = runtime.run_behavior("tracking")["run_id"]
+        outgoing = runtime.run_behavior("dance")["run_id"]
+        with self.assertLogs("runtime.controller"):
+            incoming = runtime.run_behavior("dance")
+        self.assertEqual(runtime.get(outgoing)["status"], "FAILED")
+        self.assertEqual(incoming["status"], "FAILED")
+        dance.start.assert_called_once()
+        self.assertEqual(runtime.resources()["joints"], {lender: "write"})
+        self.assertEqual([c.args for c in switch.call_args_list], [(False,), (True,)])
+
+    def test_scheduled_replacement_requires_opt_in_and_a_passing_precondition(self):
+        claims = {"antenna": Access.WRITE}
+        for allowed in (False, True):
+            with self.subTest(allowed=allowed):
+                now = 0
+                check = Mock(return_value=CheckResult(False, {}, reason="target unavailable"))
+                track = Binding("Track", fields({}), claims, Mock(return_value=None), Mock(return_value=True), Mock())
+                aim = replace(track, cancel=Mock(), start=Mock(return_value=None), checks={"visible": check})
+                rules = {"tracking": Behavior("tracking", requires=claims),
+                         "aim": Behavior("aim", requires=claims, replace={"antenna": ("tracking", "absent")},
+                                         interrupt_on=("explicit", "schedule") if allowed else ("explicit",),
+                                         preconditions={"visible": True})}
+                runtime = Runtime(RobotProfile(lambda: now, dict, ("antenna",), {"tracking": track, "aim": aim},
+                                               rules, starts={"aim": StartPolicy(schedule=Schedule(1))}))
+                self.addCleanup(runtime.close)
+                owner = runtime.run_behavior("tracking")["run_id"]
+                now = 1
+                self.assertEqual(runtime.resources()["antenna"], {owner: "write"})
+                track.cancel.assert_not_called()
+                self.assertEqual(runtime.activity()["events"][-1]["error_code"],
+                                 "PRECONDITION_FAILED" if allowed else "RESOURCE_BUSY")
+                check.return_value = CheckResult(True, {})
+                now = 2
+                self.assertEqual(runtime.get(owner)["status"], "CANCELED" if allowed else "RUNNING")
+                self.assertEqual(aim.start.call_count, int(allowed))
 
     def test_immediate_run_reports_final_observation_error_before_becoming_terminal(self):
         claims = {"sensor": Access.READ}

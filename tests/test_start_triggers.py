@@ -3,13 +3,16 @@ from time import monotonic
 from unittest import TestCase
 from unittest.mock import patch
 
+from contracts.resource_names import LAMP_MOTION
+
 from hardware_sdk import MediaDevices
 from perception.face_detection import FaceDetector
 from robot_profiles.lamp import lamp_profile
 from robot_sdk import Lamp
 from runtime import Runtime
 from runtime.behaviors.catalog import BUILTIN_BEHAVIORS
-from runtime.triggers import Schedule, StartPolicy
+from runtime.behaviors.scheduler import IdleMotionRule, scheduler_binding
+from runtime.triggers import Observation, Schedule, StartPolicy
 
 
 class StartTriggersTest(TestCase):
@@ -30,7 +33,7 @@ class StartTriggersTest(TestCase):
         with self.assertRaises(ValueError):
             runtime.run_behavior("set_light", {"brightness": 1})
         runs = runtime.launch()
-        self.assertEqual([r["arguments"]["name"] for r in runs], ["idle_motion", "set_light"])
+        self.assertEqual([r["arguments"]["name"] for r in runs], ["scheduler", "set_light"])
         self.assertEqual(runtime.state()["led"]["brightness"], .4)
         self.assertEqual(runtime.launch(), [])
 
@@ -57,6 +60,45 @@ class StartTriggersTest(TestCase):
         self.now = 10
         runtime.state()
         self.assertFalse(any(runtime.resources().values()))
+
+    def test_scheduler_rules_share_event_dispatch_and_a_stale_idle_deadline_is_dropped(self):
+        class AimRule:
+            def __init__(self):
+                self.sent = False
+
+            def poll(self, now, board):
+                if now >= 60 and not self.sent:
+                    self.sent = True
+                    yield Observation(payload={"direction": "left"})
+
+        rules = {"aim_due": AimRule, "idle_motion_due": lambda: IdleMotionRule(LAMP_MOTION)}
+        profile = lamp_profile(self.lamp, hardware=None, starts={"aim_light_at": StartPolicy(events={"aim_due": None})})
+        bindings = {**profile.bindings, "scheduler": scheduler_binding(rules)}
+        behaviors = {**profile.behaviors, "scheduler": replace(profile.behaviors["scheduler"], emits=tuple(rules))}
+        runtime = Runtime(replace(profile, bindings=bindings, behaviors=behaviors))
+        self.addCleanup(runtime.close)
+        runtime.launch()
+        self.now = 60
+        self.assertEqual(runtime.state()["motion"], "aim_light_at")
+        events = runtime.activity()["events"]
+        self.assertTrue(any(e["kind"] == "idle_motion_due" for e in events))
+        self.assertFalse(any(e["name"] == "idle_motion" for e in events))
+        aim, = runtime.resources()[LAMP_MOTION]
+        self.now += runtime.get(aim)["duration_s"]
+        self.assertEqual(runtime.get(aim)["status"], "SUCCESS")
+        self.now += 60.001
+        self.assertEqual(runtime.state()["motion"], "idle_shift")
+
+    def test_invalid_forwarded_arguments_fail_only_the_event_start(self):
+        runtime = self.runtime(hardware=None, starts={"idle_motion": StartPolicy(),
+                                                     "move_joints": StartPolicy(events={"idle_motion_due": None})})
+        scheduler, = runtime.launch()
+        self.now = 60
+        runtime.state()
+        self.assertEqual(runtime.get(scheduler["run_id"])["status"], "RUNNING")
+        failed, = [event for event in runtime.activity()["events"] if event["kind"] == "failed"]
+        self.assertEqual((failed["name"], failed["error_code"]), ("move_joints", "INVALID_EVENT_ARGUMENTS"))
+        self.assertFalse(runtime.resources()[LAMP_MOTION])
 
     def test_camera_only_greeting_is_enabled_by_default_and_can_be_disabled(self):
         for routed in (False, True):
