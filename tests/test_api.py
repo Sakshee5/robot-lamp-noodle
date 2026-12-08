@@ -339,13 +339,15 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(set(tools), {"run_behavior", "stop", "cancel_run"})
         behaviors = tools["run_behavior"]["behaviors"]
         self.assertEqual({name for name, entry in behaviors.items() if entry["on_startup"]},
-                         {"idle_motion", "detect_person", "voice_session"})
+                         {"scheduler", "detect_person", "voice_session"})
         self.assertEqual(behaviors["detect_person"]["emits"], ["face_alert"])
         self.assertEqual(behaviors["voice_session"]["handles"], ["face_alert"])
         self.assertEqual(behaviors["blink"]["emits"], [])
         self.assertEqual(behaviors["acknowledge"]["capability"], "nod")
         self.assertEqual(behaviors["acknowledge"]["cycles"], 3)
-        self.assertEqual(behaviors["idle_motion"]["statechart"], "IdleMotion")
+        self.assertFalse(behaviors["idle_motion"]["continuous"])
+        self.assertEqual(behaviors["scheduler"]["emits"], ["idle_motion_due"])
+        self.assertEqual(behaviors["idle_motion"]["enabled_starts"]["event"], {"idle_motion_due": None})
 
     def test_errors(self):
         for path, data, media, code in [

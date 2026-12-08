@@ -77,6 +77,36 @@ class RuntimeProfileTest(unittest.TestCase):
         self.assertEqual(runtime.resources(), {"joints": {tracking: "write"}, "lamp": {}})
         self.assertEqual([c.args for c in switch.call_args_list], [(False,), (True,)])
 
+    def test_yielding_a_run_transfers_its_other_loan_only_after_its_driver_stops(self):
+        motion = {"joints": Access.WRITE}
+        both = {**motion, "speaker": Access.WRITE}
+        switch = Mock()
+        tracking = Binding("Track", fields({}), motion, Mock(return_value=None), Mock(return_value=True),
+                           Mock(), lend={"joints": switch})
+        lower = Binding("Audio gesture", fields({}), both, Mock(return_value=None), Mock(return_value=True),
+                        Mock(side_effect=OSError("cannot stop")))
+        upper = replace(lower, start=Mock(return_value=None), cancel=Mock())
+        borrow = {"joints": ("tracking",)}
+        rules = {"tracking": Behavior("tracking", requires=motion, lends=("joints",)),
+                 "lower": Behavior("lower", requires=both, yields=("speaker",), borrow=borrow),
+                 "upper": Behavior("upper", requires=both, borrow=borrow)}
+        runtime = Runtime(RobotProfile(lambda: 0, dict, tuple(both),
+                                       {"tracking": tracking, "lower": lower, "upper": upper}, rules))
+        self.addCleanup(runtime.close)
+        owner = runtime.run_behavior("tracking")["run_id"]
+        outgoing = runtime.run_behavior("lower")["run_id"]
+        with self.assertLogs("runtime.controller"):
+            self.assertEqual(runtime.run_behavior("upper")["status"], "FAILED")
+        self.assertEqual(runtime.resources()["joints"], {outgoing: "write"})
+        upper.start.assert_not_called()
+        lower.cancel.side_effect = None
+        incoming = runtime.run_behavior("upper")
+        self.assertEqual(incoming["status"], "RUNNING")
+        self.assertEqual(runtime.get(outgoing)["status"], "CANCELED")
+        switch.assert_called_once_with(False)
+        runtime.cancel(incoming["run_id"])
+        self.assertEqual(runtime.resources()["joints"], {owner: "write"})
+
     def test_failed_retirement_returns_the_inherited_loan_without_starting_the_successor(self):
         claims = {"joints": Access.WRITE}
         switch = Mock()

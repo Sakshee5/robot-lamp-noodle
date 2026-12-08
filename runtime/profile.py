@@ -112,7 +112,7 @@ class RobotProfile:
             entries[name] = {
                 "capability": behavior.capability, "description": binding.description,
                 "parameters": deepcopy(behavior.parameters(binding)), "cycles": behavior.cycles,
-                "claims": dict(binding.claims), "lend": sorted(binding.lend),
+                "claims": dict(binding.claims), "lend": sorted(binding.lend), "yields": sorted(behavior.yields),
                 "borrow": self._available_peers(name, binding.claims, behavior.borrow, loan=True),
                 "replace": self._available_peers(name, binding.claims, behavior.replace),
                 "cancel_existing": behavior.cancel_existing, "interrupt_on": list(behavior.interrupt_on),

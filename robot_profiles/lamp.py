@@ -1,12 +1,14 @@
 """Select the lamp's repertoire and bind it to the configured body and peripherals."""
 
 from dataclasses import asdict
+from functools import partial
 from pathlib import Path
 
 from adapters.lamp import body_resource_map, lamp_bindings
 from adapters.media import HardwareAdapter, bind_device_capability, detection_binding, webcam_bindings
 from adapters.object_follow import object_bindings
 from adapters.webcam_aim import FixedWebcam, WebcamAiming
+from contracts.resource_names import LAMP_MOTION
 from api.viewer_model import ViewerModel
 from hardware_sdk import MediaDevices
 from hardware_sdk.capability import device_sessions
@@ -16,6 +18,7 @@ from robot_sdk import Lamp
 from robot_sdk.lamp_model import ARM, LAMP_URDF, VIEW_POSITION, VIEW_TARGET, load_joints
 from runtime.behaviors.catalog import BUILTIN_BEHAVIORS
 from runtime.behaviors.definition import supported_behaviors
+from runtime.behaviors.scheduler import IdleMotionRule, scheduler_binding
 from runtime.bindings.soundtrack import with_soundtrack
 from runtime.profile import RobotProfile, behavior_parameters
 from runtime.triggers import StartPolicy, policy_for
@@ -26,7 +29,8 @@ from voice_harness.session import voice_binding
 WEBCAM = FixedWebcam(position=(-0.120, 0.0, ARM.upright_head_z - 0.090), distance=0.60, horizontal_fov_deg=62.0)
 _DEFAULT_HARDWARE = object()
 LAMP_STARTS = {
-    "idle_motion": StartPolicy(launch={}),
+    "scheduler": StartPolicy(launch={}),
+    "idle_motion": StartPolicy(events={"idle_motion_due": None}),
     "voice_session": StartPolicy(launch={}),
     "detect_objects": StartPolicy(launch={}),
     "detect_person": StartPolicy(launch={}),
@@ -69,6 +73,8 @@ def lamp_profile(lamp=None, *, hardware=_DEFAULT_HARDWARE, repertoire=BUILTIN_BE
         raise ValueError(f"Unknown behavior in start policy: {sorted(starts.keys() - repertoire.keys())}")
     policies = {**LAMP_STARTS, **(starts or {})}
     requested = {behavior.capability for behavior in repertoire.values()}
+    if "scheduler" in requested:
+        bindings["scheduler"] = scheduler_binding({"idle_motion_due": partial(IdleMotionRule, LAMP_MOTION)})
     aiming = WebcamAiming(lamp, webcam)
     if "aim_light_at" in lamp.capabilities:
         bindings["aim_light_at"] = aiming.bind_aim(bindings["aim_light_at"])

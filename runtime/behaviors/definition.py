@@ -17,6 +17,7 @@ class Behavior:
     adjustable_cycles: bool = False
     statechart: type[Run] = Run
     lends: tuple[str, ...] = ()
+    yields: tuple[str, ...] = ()
     borrow: dict[str, tuple[str, ...]] = field(default_factory=dict)
     replace: dict[str, tuple[str, ...]] = field(default_factory=dict)
     cancel_existing: bool = False
@@ -37,6 +38,10 @@ class Behavior:
         if any(self.requires.get(resource) != Access.WRITE for resource in self.lends):
             raise ValueError("A behavior can only lend a required write resource")
 
+        if any(self.requires.get(resource) != Access.WRITE for resource in self.yields):
+            raise ValueError("Yielding requires a write claim")
+        if set(self.yields) & (set(self.lends) | self.borrow.keys()):
+            raise ValueError("A yieldable resource cannot also participate in loans")
         if type(self.cancel_existing) is not bool:
             raise ValueError("cancel_existing must be a boolean")
         if set(self.interrupt_on) - {*START_MODES, "volunteered"}:
@@ -103,6 +108,7 @@ def supported_behaviors(repertoire, bindings, resources, *, resource_map=None):
                 required[resource] = mode
         resolved = replace(behavior, requires=required,
                            lends=tuple(mapping.get(role, role) for role in behavior.lends),
+                           yields=tuple(mapping.get(role, role) for role in behavior.yields),
                            borrow=mapped_rules(behavior.borrow), replace=mapped_rules(behavior.replace))
         if resolved.supported_by(bindings.get(behavior.capability), available):
             supported[name] = resolved

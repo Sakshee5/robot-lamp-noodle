@@ -4,7 +4,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 from contracts.preconditions import CheckResult
-from ..resources import Access
+from ..resources import Access, ResourceBoard
+from ..triggers import Observation
 
 
 @dataclass(frozen=True)
@@ -30,9 +31,9 @@ class Binding:
     prepare: Callable[[dict], dict] | None = None
     matches_active: Callable[[dict], bool] | None = None
     service: Callable[[Callable, Callable], None] | None = None
-    # Each source drains monotonic timestamps for its declared event kind.
-    observations: dict[str, Callable[[], Iterable[float]]] = field(default_factory=dict)
-    on_observation: dict[str, Callable[[float], None]] = field(default_factory=dict)
+    # Sources sample the runtime clock and board under the admission lock.
+    observations: dict[str, Callable[[float, ResourceBoard], Iterable[Observation]]] = field(default_factory=dict)
+    on_observation: dict[str, Callable[[Observation], None]] = field(default_factory=dict)
     checks: dict[str, Callable[..., CheckResult]] = field(default_factory=dict)
 
     def __post_init__(self):

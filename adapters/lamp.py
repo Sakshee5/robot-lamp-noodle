@@ -3,6 +3,7 @@
 from dataclasses import replace
 from functools import partial
 
+from contracts.action_schema import fields
 from contracts.resource_names import BODY_LIGHT, BODY_MOTION, LAMP_LED, LAMP_MOTION
 from robot_sdk import Lamp
 from robot_sdk.capabilities.definitions import Capability, Output
@@ -34,9 +35,9 @@ def lamp_bindings(lamp):
     if "idle_shift" in bindings:
         bindings["idle_motion"] = replace(
             bindings["idle_shift"],
-            description="After a minute of free motion, move for 5 to 10 seconds, "
-                        "then rest for 30 to 60 seconds and repeat.",
-            start=lambda arguments, start_at: lamp.play_idle_window(arguments["duration_s"], start_at=start_at))
+            description="Play one yieldable idle movement for 5 to 10 seconds (default 5).",
+            parameters=fields({"duration_s": {"type": "integer", "minimum": 5, "maximum": 10}}),
+            start=lambda arguments, start_at: lamp.play_idle_window(arguments.get("duration_s", 5), start_at=start_at))
     return bindings
 
 

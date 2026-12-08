@@ -8,6 +8,7 @@ The default lamp profile selects behaviors from the configured body, camera, aud
 
 | Resources claimed | Behaviors |
 |---|---|
+| No device claims | `scheduler` |
 | `lamp.motion` (write) | `acknowledge`, `aim_light_at`, `curious`, `droop`, `excited`, `idle_motion`, `move_joints`, `neutral`, `nod`, `spin`, `stand` |
 | `lamp.led` (write) | `blink`, `pulse`, `set_light` |
 | `lamp.motion`, `lamp.led` (write both) | `greet_person`, `shy` |
@@ -32,7 +33,7 @@ The incoming behavior declares its allowed peers in the [behavior catalog](../ru
 | Color or brightness change | Replaces a standalone blink or pulse. A dance or greeting using the LED keeps control. LED-only work can run alongside tracking. |
 | Camera, recording, speech, or voice session | Camera readers can share across bindings. A second invocation of an occupied sensor or audio binding reports busy. Recording and speech retain their device claims until they finish or are canceled. |
 
-The lamp starts one `idle_motion` run at launch. When an admitted foreground action needs the joints, idle yields them and the same run waits in the background. Once the foreground action releases motion, idle waits for 60 seconds of free motion before moving again. The SDK reports its underlying movement as `idle_shift`. By default an event, schedule, or volunteered voice gesture can use free resources and yielding idle motion. Unlisted foreground conflicts return `RESOURCE_BUSY`. Replacing a run ends its whole operation, including any soundtrack. If hardware fails after the old operation has stopped, the receipt reports failure and any surviving lenders regain their resources.
+At launch, the lamp starts the `scheduler` behavior. Each `idle_motion_due` event supplies a duration for a new one-shot `idle_motion` run. An admitted foreground action can end that movement by taking the joints. Once it releases motion, the scheduler waits for 60 seconds of free motion before requesting another movement. The SDK reports its underlying movement as `idle_shift`. By default an event, schedule, or volunteered voice gesture can use free resources and yielding idle motion. Unlisted foreground conflicts return `RESOURCE_BUSY`. Replacing a run ends its whole operation, including any soundtrack. If hardware fails after the old operation has stopped, the receipt reports failure and any surviving lenders regain their resources.
 
 ## Directed light
 

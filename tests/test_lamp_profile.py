@@ -173,7 +173,7 @@ class LampProfileTest(unittest.TestCase):
                                  ("speak", "audio.output")):
             self.assertEqual(runtime.actions["run_behavior"]["behaviors"][action]["claims"], {resource: "write"})
         camera_only = Runtime(lamp_profile(hardware=MediaDevices(microphone=None, speaker=None)))
-        self.assertEqual(camera_only.profile.startup_behaviors, (("idle_motion", {}), ("detect_person", {})))
+        self.assertEqual(camera_only.profile.startup_behaviors, (("scheduler", {}), ("detect_person", {})))
         for action in ("capture_frame", "detect_person"):
             self.assertEqual(camera_only.actions["run_behavior"]["behaviors"][action]["claims"], {"camera.rgb": "read"})
         self.assertEqual(camera_only.actions["run_behavior"]["behaviors"]["dance_gangnam"]["borrow"], {})

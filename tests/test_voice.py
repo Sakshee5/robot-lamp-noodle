@@ -368,7 +368,7 @@ class VoiceTest(TestCase):
             self.addCleanup(self.runtime.close)
             voice = self.start_voice()
             detector = self.runtime.run_behavior("detect_person")
-            self.runtime.run_behavior("idle_motion")
+            self.runtime.run_behavior("scheduler")
             self.now += 60
             self.assertEqual(self.runtime.state()["motion"], "idle_shift")
             drain.return_value = [monotonic()]
@@ -594,14 +594,14 @@ class VoiceTest(TestCase):
             return replace(profile, starts={"set_light": StartPolicy(launch=light[1]), **profile.starts,
                                             "nod": StartPolicy(launch={})})
 
-        idle = ("idle_motion", {})
+        scheduler = ("scheduler", {})
         detect = ("detect_person", {})
-        for arguments, expected in [([], [light, idle, ("voice_session", {}), detect, nod]),
-                                    (["--no-voice"], [light, idle, detect, nod]),
-                                    (["--object-model", __file__], [light, idle, ("voice_session", {}),
+        for arguments, expected in [([], [light, scheduler, ("voice_session", {}), detect, nod]),
+                                    (["--no-voice"], [light, scheduler, detect, nod]),
+                                    (["--object-model", __file__], [light, scheduler, ("voice_session", {}),
                                                                     ("detect_objects", {}), detect, nod]),
-                                    (["--camera", "none"], [light, idle, ("voice_session", {}), nod]),
-                                    (["--microphone", "none"], [light, idle, detect, nod])]:
+                                    (["--camera", "none"], [light, scheduler, ("voice_session", {}), nod]),
+                                    (["--microphone", "none"], [light, scheduler, detect, nod])]:
             with self.subTest(arguments=arguments), patch("runtime.__main__.DEFAULT_MODEL", is_file=lambda: False), \
                     patch("runtime.__main__.RuntimeServer") as server, \
                     patch("runtime.__main__.Runtime") as make_runtime, patch("builtins.print"), \

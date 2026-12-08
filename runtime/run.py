@@ -49,7 +49,7 @@ class Run(StateChart):
         self.pending_phases = deque()
         super().__init__()
 
-    def acquire(self, active_runs, behavior, retire):
+    def acquire(self, active_runs, behavior, retire, yields):
         names = {run.run_id: run.arguments.get("name") for run in active_runs}
         name = self.arguments.get("name")
         peers = [run.run_id for run in active_runs if run.binding is self.binding]
@@ -70,10 +70,14 @@ class Run(StateChart):
                 return conflicts
         # Lenders precede their borrowers in admission order.
         victims = [owner for owner in names if owner in replacing]
-        return self.board.acquire(self.run_id, self.claims, self.binding.lend, borrow, victims, retire)
+        return self.board.acquire(self.run_id, self.claims, self.binding.lend, borrow, victims, retire, yields=yields)
 
-    def admit(self, active_runs, behavior=None, retire=None):
-        conflicts = self.acquire(active_runs, behavior, retire)
+    def admit(self, active_runs, behavior=None, retire=None, *, yields=()):
+        if not self.claims and any(run.binding is self.binding for run in active_runs):
+            self.record_failure("This operation is already running.", code="ALREADY_RUNNING")
+            self.fail()
+            return
+        conflicts = self.acquire(active_runs, behavior, retire, yields)
         if conflicts:
             self.error = {"code": "RESOURCE_BUSY", "owners": conflicts}
             self.fail()
@@ -125,8 +129,8 @@ class Run(StateChart):
             state = profile.state()
         return state
 
-    def on_exit_running(self):
-        self.failed_returns = self.board.release(self.run_id)
+    def on_exit_running(self, handoff=None):
+        self.failed_returns = self.board.release(self.run_id, handoff=handoff, behavior=self.arguments.get("name"))
         for reasons in self.failed_returns.values():
             for reason in reasons:
                 self.record_failure(reason, code="RESOURCE_RETURN_FAILED")

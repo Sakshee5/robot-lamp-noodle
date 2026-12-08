@@ -10,7 +10,7 @@ from perception.object_tracks import Box, ObjectTracks
 from robot_profiles.lamp import lamp_profile
 from robot_sdk import Lamp
 from runtime import Runtime
-from runtime.triggers import StartPolicy
+from runtime.triggers import Observation, StartPolicy
 
 
 def book(x):
@@ -77,7 +77,7 @@ class FollowTest(TestCase):
         with patch("robot_profiles.lamp.ObjectDetector", return_value=detector):
             self.runtime = Runtime(lamp_profile(lamp, hardware=HardwareAdapter((), latest_frame=Mock()),
                                                 object_model="weights.onnx", starts={
-                                                    "idle_motion": StartPolicy(), "detect_person": StartPolicy()}))
+                                                    "scheduler": StartPolicy(), "detect_person": StartPolicy()}))
         self.addCleanup(self.runtime.close)
         self.detector, = self.runtime.launch()
         self.assertEqual(self.detector["arguments"]["name"], "detect_objects")
@@ -216,7 +216,7 @@ class FollowTest(TestCase):
         with patch("perception.face_detection.FaceDetector.start"), \
                 patch("perception.face_detection.FaceDetector.active", return_value=True), \
                 patch.dict(self.runtime.profile.bindings["detect_person"].observations,
-                           face_alert=Mock(side_effect=[[monotonic()], []])):
+                           face_alert=Mock(side_effect=[[Observation(monotonic())], []])):
             self.runtime.run_behavior("detect_person")
             self.assertEqual(self.runtime.resources()["lamp.motion"], {follower: "write"})
             failed, = [e for e in self.runtime.activity()["events"]

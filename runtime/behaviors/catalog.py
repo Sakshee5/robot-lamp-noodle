@@ -3,7 +3,6 @@
 from contracts.preconditions import CAPTURE_MAX_FRAME_AGE_MS
 from contracts.resource_names import AUDIO_INPUT, AUDIO_OUTPUT, BODY_LIGHT, BODY_MOTION, CAMERA_RGB
 from .definition import Behavior
-from .idle_motion import IdleMotion
 from ..resources import Access
 
 
@@ -38,7 +37,7 @@ BUILTIN_BEHAVIORS = {
     "follow_object": Behavior("follow_object", requires={**CAMERA, **MOTION}, continuous=True, lends=(BODY_MOTION,),
                               replace=DIRECT_MOTION, cancel_existing=True),
     "greet_person": Behavior("greet_person", requires=MOTION_AND_LIGHT, borrow=FOLLOW_LOAN),
-    "idle_motion": Behavior("idle_motion", statechart=IdleMotion, requires=MOTION, continuous=True),
+    "idle_motion": Behavior("idle_motion", requires=MOTION, yields=(BODY_MOTION,)),
     "locate_object": Behavior("locate_object", requires=CAMERA),
     "locate_face": Behavior("locate_face", requires=CAMERA,
                             preconditions={"max_frame_age_ms": CAPTURE_MAX_FRAME_AGE_MS}),
@@ -48,6 +47,7 @@ BUILTIN_BEHAVIORS = {
     "nod": Behavior("nod", requires=MOTION, borrow=FOLLOW_LOAN),
     "pulse": Behavior("pulse", cycles=3, adjustable_cycles=True, requires=LIGHT),
     "record_audio": Behavior("record_audio", requires={AUDIO_INPUT: Access.WRITE}),
+    "scheduler": Behavior("scheduler", requires={}, continuous=True, emits=("idle_motion_due",)),
     "set_light": Behavior("set_light", requires=LIGHT, replace={BODY_LIGHT: ("blink", "pulse")}),
     "shy": Behavior("shy", requires=MOTION_AND_LIGHT, borrow=FOLLOW_LOAN),
     "speak": Behavior("speak", requires={AUDIO_OUTPUT: Access.WRITE}),
