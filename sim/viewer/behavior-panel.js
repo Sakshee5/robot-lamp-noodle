@@ -1,4 +1,4 @@
-import {explicitBehaviors, runBehavior} from './behaviors.js';
+import {panelBehaviors, runBehavior} from './behaviors.js';
 import {acceptsEmpty, behaviorFields, displayName} from './behavior-fields.js';
 
 const toggle = document.querySelector('#behavior-toggle');
@@ -87,9 +87,9 @@ async function load() {
     const response = await fetch('/api/v1/actions');
     if (!response.ok) throw new Error('Could not load behaviors.');
     const actions = await response.json();
-    const rows = explicitBehaviors(actions).map(([name, behavior]) => row(name, behavior));
+    const rows = panelBehaviors(actions).map(([name, behavior]) => row(name, behavior));
     list.replaceChildren(...rows);
-    report(rows.length ? '' : 'This profile has no manually runnable behaviors.');
+    report(rows.length ? '' : 'No behavior buttons available for this profile.');
   } catch (failure) {
     report(failure.message, true);
     const retry = document.createElement('button');

@@ -1,7 +1,7 @@
-export function explicitBehaviors(actions) {
+export function panelBehaviors(actions) {
   const behaviors = actions.find(action => action.name === 'run_behavior')?.behaviors || {};
   return Object.entries(behaviors)
-    .filter(([, behavior]) => behavior.enabled_starts?.explicit === true)
+    .filter(([, {enabled_starts: starts}]) => starts?.explicit === true && !Object.hasOwn(starts, 'launch'))
     .sort(([a], [b]) => a.localeCompare(b));
 }
 

@@ -4,7 +4,7 @@ Start Noodle with the [README quickstart](../README.md#run-the-simulator). Run t
 
 ## Read the dashboard
 
-Open **Behaviors** and select **Nod** to try a gesture with voice off. **Greet person** requires a single fresh face from `detect_person`. Each button comes from the active profile’s explicit start policy. A behavior can also have a launch, event, or schedule rule. Use the **…** beside a behavior such as **Blink** to adjust its optional arguments. Behaviors that need input open a form before they run. The panel shows the runtime’s reply, and **Request trace** shows how the run ends.
+Open **Behaviors** and select **Nod** to try a gesture with voice off. **Greet person** requires a single fresh face from `detect_person`. The panel shows behaviors the active profile allows you to start explicitly and hides those it starts at launch, including the default scheduler. Use the **…** beside a behavior such as **Blink** to adjust its optional arguments. Behaviors that need input open a form before they run. The panel shows the runtime’s reply, and **Request trace** shows how the run ends.
 
 In **Request trace**, look for **detect_person**. Its **Face detected at** field shows the latest encounter in local time. Expand it to see each retained `camera.rgb · face_alert` entry. Look for a separate `greet_person` run to see whether the gesture started or a resource was busy. Both entries are visible with `--no-voice`.
 

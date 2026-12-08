@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import {explicitBehaviors, runBehavior} from '../viewer/behaviors.js';
+import {panelBehaviors, runBehavior} from '../viewer/behaviors.js';
 import {acceptsEmpty} from '../viewer/behavior-fields.js';
 
 test('manual controls follow enabled starts on the current profile', () => {
@@ -12,8 +12,17 @@ test('manual controls follow enabled starts on the current profile', () => {
     idle: {enabled_starts: {schedule: {every_s: 60}}},
   };
   const actions = [{name: 'stop'}, {name: 'run_behavior', behaviors}];
-  assert.deepEqual(explicitBehaviors(actions).map(([name]) => name), ['blink', 'wave']);
-  assert.deepEqual(explicitBehaviors([]), []);
+  assert.deepEqual(panelBehaviors(actions).map(([name]) => name), ['blink', 'wave']);
+  assert.deepEqual(panelBehaviors([]), []);
+});
+
+test('launch rules hide otherwise explicit buttons until the profile disables that launch rule', () => {
+  const scheduler = {enabled_starts: {explicit: true, launch: {}}};
+  const voice = {enabled_starts: {explicit: true, launch: {mode: 'listen'}}};
+  const actions = [{name: 'run_behavior', behaviors: {scheduler, voice_session: voice}}];
+  assert.deepEqual(panelBehaviors(actions), []);
+  delete voice.enabled_starts.launch;
+  assert.deepEqual(panelBehaviors(actions).map(([name]) => name), ['voice_session']);
 });
 
 test('quick runs use defaults only when the argument schema accepts an empty object', () => {
