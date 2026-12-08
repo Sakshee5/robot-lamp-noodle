@@ -154,19 +154,16 @@ class AimTest(TestCase):
         self.assertEqual(self.runtime.state()["motion"], "idle_shift")
         self.assertIsNone(self.runtime.state()["aim_target"])
 
-    def test_click_during_dance_fails_and_dance_continues(self):
+    def test_click_replaces_dance_and_holds_new_target(self):
         dance = self.runtime.run_behavior("dance_gangnam")
-        self.assertEqual(dance["status"], "RUNNING")
         self.now = dance["duration_s"] / 2
         click = self.aim(x=.8, y=.2, aspect=1.5)
-        self.assertEqual(click["status"], "FAILED")
-        self.assertEqual(click["error"], {"code": "RESOURCE_BUSY", "owners": {"lamp.motion": [dance["run_id"]]}})
-        self.assertEqual(self.runtime.state()["motion"], "dance_gangnam")
-        self.assertIsNone(self.runtime.state()["aim_target"])
-        self.now = dance["duration_s"]
-        self.assertEqual(self.runtime.get(dance["run_id"])["status"], "SUCCESS")
-        self.assertEqual(self.runtime.resources()["lamp.motion"], {})
-        self.assertEqual(self.aim(x=.8, y=.2, aspect=1.5)["status"], "RUNNING")
+        self.assertEqual(click["status"], "RUNNING")
+        self.assertEqual(self.runtime.get(dance["run_id"])["status"], "CANCELED")
+        self.now += click["duration_s"]
+        self.assertEqual(self.runtime.get(click["run_id"])["status"], "SUCCESS")
+        self.assertEqual(self.runtime.state()["aim_target"]["x"], .8)
+        self.assertFalse(any(self.runtime.resources().values()))
 
     def test_pose_nudges_after_droop_use_current_joints_and_release_motion(self):
         for direction, yaw, pitch in (("left", 5, 0), ("right", -5, 0), ("up", 0, -5), ("down", 0, 5),
@@ -175,7 +172,6 @@ class AimTest(TestCase):
             with self.subTest(direction=direction):
                 self.now += self.aim(x=.8, y=.2, aspect=1.5)["duration_s"]
                 droop = self.runtime.run_behavior("droop")
-                self.assertEqual(self.aim(direction=direction)["error"]["code"], "RESOURCE_BUSY")
                 self.now += droop["duration_s"]
                 before = self.runtime.state()["joints_deg"]
                 run = self.aim(direction=direction)
@@ -205,18 +201,18 @@ class AimTest(TestCase):
         self.now += self.aim(direction="up-right")["duration_s"]
         self.assertEqual(self.runtime.state()["aim_target"], {"x": 1, "y": .4, "aspect": 1.5, "limited": False})
 
-    def test_concurrent_nudges_admit_one_new_run_and_reject_the_others(self):
+    def test_concurrent_nudges_accumulate_and_only_latest_run_owns_motion(self):
         original = self.aim(x=0, y=1, aspect=.25)
         self.now = original["duration_s"]
         with ThreadPoolExecutor() as pool:
             pending = [pool.submit(self.aim, direction="right") for _ in range(4)]
             runs = [future.result() for future in pending]
-        winner, = [run for run in runs if run["status"] == "RUNNING"]
-        self.assertNotEqual(winner["run_id"], original["run_id"])
-        for run in runs:
-            if run != winner:
-                self.assertEqual(run["error"], {"code": "RESOURCE_BUSY", "owners": {"lamp.motion": [winner["run_id"]]}})
-        self.assertAlmostEqual(self.runtime.state()["aim_target"]["x"], .05)
+        self.assertTrue(all(run["status"] == "RUNNING" for run in runs))
+        statuses = [self.runtime.get(run["run_id"])["status"] for run in runs]
+        self.assertCountEqual(statuses, ["CANCELED"] * 3 + ["RUNNING"])
+        winner = runs[statuses.index("RUNNING")]
+        self.assertEqual(self.runtime.resources()["lamp.motion"], {winner["run_id"]: "write"})
+        self.assertAlmostEqual(self.runtime.state()["aim_target"]["x"], .2)
         self.runtime.cancel(winner["run_id"])
         self.assertIsNone(self.runtime.state()["aim_target"])
         self.assertFalse(any(self.runtime.resources().values()))

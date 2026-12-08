@@ -71,7 +71,7 @@ class Scene:
             ordered = sorted(matches, key=lambda track: track.box.x, reverse=side == "right")
             if abs(ordered[0].box.x - ordered[1].box.x) > .02:
                 return ordered[0]
-        raise ValueError(f"Several {label}s in view. Specify the left or right one.")
+        raise ValueError(f"Several objects match '{label}'. Specify the left or right one.")
 
 
 class ObjectTracks:

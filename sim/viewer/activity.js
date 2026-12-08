@@ -40,6 +40,7 @@ function renderOwners(inventory) {
 const labels = {
   requested: 'Action requested', admitted: 'Run admitted', success: 'Run completed',
   failed: 'Run failed', canceled: 'Run canceled', lent: 'Resource lent', returned: 'Resource returned',
+  inherited: 'Loan transferred', reused: 'Existing run continued',
   face_alert: 'Face detected', idle_acquired: 'Idle movement started', idle_yielded: 'Idle movement paused',
   idle_resting: 'Resting between movements',
   precondition: 'Precondition checked', phase_started: 'Phase started',
@@ -68,8 +69,8 @@ function eventRow(event) {
     body.append(element('p', 'camera.rgb · face_alert'));
   } else if (event.kind === 'requested' && event.call_id) {
     body.append(element('p', 'GPT-Live → ' + event.action));
-  } else if (event.kind === 'lent' || event.kind === 'returned') {
-    const direction = event.kind === 'lent'
+  } else if (['lent', 'inherited', 'returned'].includes(event.kind)) {
+    const direction = event.kind !== 'returned'
       ? [event.lender_name, event.name] : [event.name, event.lender_name];
     body.append(element('p', event.resource + ' · ' + direction.join(' → ')));
   } else if (event.error_code) {

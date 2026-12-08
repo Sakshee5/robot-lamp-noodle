@@ -7,14 +7,17 @@ from contracts.action_schema import fields
 from contracts.resource_names import CAMERA_RGB, LAMP_MOTION
 from hardware_sdk import DeviceCapability
 from hardware_sdk.camera import Snapshot
+from perception.object_detection import COCO_LABELS
 from perception.object_tracks import FRESH_S, LOST_S
 from runtime.bindings import Binding
 from runtime.resources import Access
 from .media import bind_device_capability
 
 
-SELECT = fields({"object": {"type": "string", "enum": ["book", "mug"]},
-                 "side": {"type": "string", "enum": ["left", "right"]}}, required=("object",))
+SELECT = fields({"object": {"type": "string", "enum": sorted(COCO_LABELS.values()),
+                            "description": "Object category. Mugs and cups share the mug category."},
+                 "side": {"type": "string", "enum": ["left", "right"],
+                          "description": "Select the leftmost or rightmost matching object."}}, required=("object",))
 FOLLOW = {"type": "object", "anyOf": [SELECT, fields({
     "object": SELECT["properties"]["object"], "track_id": {"type": "integer", "minimum": 1}
 }, required=("object", "track_id"))]}
@@ -35,12 +38,15 @@ class ObjectFollower:
             self.aim.start(point, now)
             self.last_point = point
 
-    def start(self, arguments, start_at):
+    def prepare(self, arguments):
         scene = self.tracks.scene
         track = scene.select(arguments)
-        self.track_id = track.id
+        return {"track_id": track.id, "point": scene.target(track)}
+
+    def start(self, arguments, start_at):
+        self.track_id = arguments["track_id"]
         self.enabled = True
-        self.steer(scene.target(track), start_at)
+        self.steer(arguments["point"], start_at)
 
     def hold(self):
         if self.enabled and self.last_point is not None:
@@ -79,19 +85,22 @@ def object_bindings(detector, aim, clock):
 
     camera = {CAMERA_RGB: Access.READ}
     locate_capability = DeviceCapability("locate_object", CAMERA_RGB,
-                                         "Locate a visible book or mug. Optionally choose left or right.",
+                                         "Return a visible object's current image coordinates and track_id "
+                                         "once, without moving the lamp.",
                                          SELECT, locate, shared_read=True)
     bindings = {
-        "detect_objects": Binding("Watch the desk for books and mugs.", fields({}), camera,
+        "detect_objects": Binding("Track visible tabletop objects in the background.", fields({}), camera,
                                   lambda arguments, start_at: detector.start(), lambda state: detector.active(),
                                   detector.close),
         "locate_object": bind_device_capability(locate_capability),
     }
     if aim is not None:
         follower = ObjectFollower(detector.tracks, aim, clock)
-        bindings["follow_object"] = Binding("Aim at a book or mug and keep following the selected instance. "
-                                            "Optionally select a side or a track_id from locate_object.", FOLLOW,
+        bindings["follow_object"] = Binding("Shine the light on a visible object and keep it aimed at that "
+                                            "same object as it moves. An existing track_id is optional.", FOLLOW,
                                             {**camera, LAMP_MOTION: Access.WRITE}, follower.start, follower.active,
                                             follower.cancel, lend={LAMP_MOTION: follower.switch},
+                                            prepare=follower.prepare,
+                                            matches_active=lambda args: args["track_id"] == follower.track_id,
                                             result=lambda: {"reason": "target_lost"})
     return bindings

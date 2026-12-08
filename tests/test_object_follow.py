@@ -19,10 +19,11 @@ def book(x):
 
 class DetectorTest(TestCase):
     def test_export_input_and_class_filter(self):
-        logits = np.full((1, 4, 80), -2.)
-        logits[0, 0, 73] = logits[0, 1, 41] = logits[0, 2, 0] = 2
+        logits = np.full((1, 5, 80), -2.)
+        logits[0, 0, 73] = logits[0, 1, 41] = logits[0, 2, 0] = logits[0, 3, 67] = 2
         logits[0, 2, 41] = 1  # A person is the winning label.
-        boxes = np.array([[[.2, .3, .1, .1], [.4, .5, .3, .2], [0.] * 4, [0.] * 4]])
+        logits[0, 4, 39] = -1  # A bottle below the confidence threshold.
+        boxes = np.array([[[.2, .3, .1, .1], [.4, .5, .3, .2], [0.] * 4, [.7, .6, .1, .2], [0.] * 4]])
         with patch("onnxruntime.InferenceSession") as session:
             session.return_value.run.return_value = (logits, boxes)
             model = Yolo26n("weights.onnx")
@@ -32,7 +33,8 @@ class DetectorTest(TestCase):
         self.assertEqual(names, ["logits", "pred_boxes"])
         self.assertEqual(inputs["pixel_values"].shape, (1, 3, 640, 640))
         np.testing.assert_array_equal(inputs["pixel_values"][0, :, 0, 0], [0, 0, 1])
-        self.assertEqual(found, [Box("book", .2, .3, .1, .1), Box("mug", .4, .5, .3, .2)])
+        self.assertEqual(found, [Box("book", .2, .3, .1, .1), Box("mug", .4, .5, .3, .2),
+                                 Box("cell phone", .7, .6, .1, .2)])
 
     def test_worker_skips_duplicate_frames_and_clears_failed_or_stopped_scene(self):
         frame = np.zeros((16, 32, 3), np.uint8)
@@ -153,6 +155,73 @@ class FollowTest(TestCase):
                 self.assertEqual(self.target()["x"], .34)
                 self.assertEqual(self.runtime.resources()["lamp.motion"], {follower: "write"})
                 self.runtime.cancel(follower)
+
+    def test_retarget_resolves_identity_before_replacing_the_old_follow(self):
+        follower = self.follow()
+        self.update(book(.27), book(.8))
+        for arguments in ({"object": "book"}, {"object": "mug"}):
+            with self.assertLogs("runtime.controller"):
+                failed = self.runtime.run_behavior("follow_object", arguments)
+            self.assertEqual(failed["status"], "FAILED")
+            self.assertEqual(self.runtime.resources()["lamp.motion"], {follower: "write"})
+        self.assertEqual(self.follow(side="left"), follower)
+        new = self.follow(side="right")
+        self.assertNotEqual(new, follower)
+        self.assertEqual(self.runtime.get(follower)["status"], "CANCELED")
+        self.assertEqual(self.target()["x"], .8)
+        self.runtime.cancel(follower)
+        self.assertEqual(self.runtime.resources()["lamp.motion"], {new: "write"})
+
+    def test_reasserting_a_suspended_target_returns_motion_to_the_same_run(self):
+        follower = self.follow()
+        greet = self.runtime.run_behavior("greet_person")
+        self.assertEqual(greet["status"], "RUNNING")
+        dance = self.runtime.run_behavior("dance_gangnam")
+        self.assertEqual(self.runtime.get(greet["run_id"])["status"], "CANCELED")
+        self.assertEqual(self.follow(), follower)
+        self.assertEqual(self.runtime.get(dance["run_id"])["status"], "CANCELED")
+        self.assertEqual(self.runtime.resources()["lamp.motion"], {follower: "write"})
+
+    def test_new_aim_retires_both_the_dance_and_suspended_follow(self):
+        follower = self.follow()
+        dance = self.runtime.run_behavior("dance_gangnam")
+        with self.assertLogs("runtime.controller"):
+            failed = self.runtime.run_behavior("follow_object", {"object": "mug"})
+        self.assertEqual(failed["status"], "FAILED")
+        self.assertEqual(self.runtime.resources()["lamp.motion"], {dance["run_id"]: "write"})
+        aim = self.runtime.run_behavior("aim_light_at", {"x": .9, "y": .3, "aspect": 1.5})
+        self.assertEqual(aim["status"], "RUNNING")
+        for old in (dance["run_id"], follower):
+            self.assertEqual(self.runtime.get(old)["status"], "CANCELED")
+        self.now += aim["duration_s"]
+        self.assertFalse(self.runtime.resources()["lamp.motion"])
+        self.assertEqual(self.target()["x"], .9)
+        self.assertFalse(any(e["kind"] == "returned" for e in self.runtime.activity()["events"]))
+
+    def test_gesture_checks_led_before_borrowing_and_color_can_end_a_light_effect(self):
+        follower = self.follow()
+        blink = self.runtime.run_behavior("blink")
+        denied = self.runtime.run_behavior("greet_person")
+        self.assertEqual(denied["error"]["owners"], {"lamp.led": [blink["run_id"]]})
+        self.assertEqual(self.runtime.resources()["lamp.motion"], {follower: "write"})
+        self.assertEqual(self.runtime.run_behavior("set_light", {"color": "#224466"})["status"], "SUCCESS")
+        self.assertEqual(self.runtime.get(blink["run_id"])["status"], "CANCELED")
+        greet = self.runtime.run_behavior("greet_person")
+        self.assertEqual(greet["status"], "RUNNING")
+        self.runtime.cancel(greet["run_id"])
+        self.assertEqual(self.runtime.resources()["lamp.motion"], {follower: "write"})
+
+    def test_face_event_cannot_use_the_explicit_greeting_loan(self):
+        follower = self.follow()
+        with patch("perception.face_detection.FaceDetector.start"), \
+                patch("perception.face_detection.FaceDetector.active", return_value=True), \
+                patch.dict(self.runtime.profile.bindings["detect_person"].observations,
+                           face_alert=Mock(side_effect=[[monotonic()], []])):
+            self.runtime.run_behavior("detect_person")
+            self.assertEqual(self.runtime.resources()["lamp.motion"], {follower: "write"})
+            failed, = [e for e in self.runtime.activity()["events"]
+                       if e["name"] == "greet_person" and e["kind"] == "failed"]
+            self.assertEqual((failed["trigger"], failed["blockers"]), ("event", {"lamp.motion": [follower]}))
 
     def test_follower_ending_while_lent_leaves_dance_in_control(self):
         for ending in ("lost", "cancel", "detector stopped"):

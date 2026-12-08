@@ -231,6 +231,11 @@ class Runtime:
             run.cancel(reason=reason)
         return self._archive(run)
 
+    def _retire(self, run_id, *, successor):
+        result = self._cancel(self._active[run_id], f"by {successor}")
+        if result["error"]:
+            raise RuntimeError(result["message"])
+
     def _cancel_all(self, reason):
         for run in self._active_runs():
             self._cancel(run, reason)
@@ -263,13 +268,29 @@ class Runtime:
             self._refresh(allow_starts=action != "stop")
             return self._execute(action, arguments)
 
-    def _execute(self, action, arguments, *, parent_run_id=None, call_id=None):
+    def _execute(self, action, arguments, *, parent_run_id=None, call_id=None, user_requested=True):
         if parent_run_id is not None and parent_run_id not in self._active:
             raise ValueError("Requesting run has ended")
         validate(arguments, self.actions[action]["parameters"])
         if action == "cancel_run":
             return self._cancel_by_id(arguments["run_id"])
-        return self._start(action, arguments, trigger="explicit", parent_run_id=parent_run_id, call_id=call_id)
+        trigger = "explicit" if user_requested else "volunteered"
+        return self._start(action, arguments, trigger=trigger, parent_run_id=parent_run_id, call_id=call_id)
+
+    def _continue_matching(self, name, binding, arguments, interaction, call_id):
+        if not interaction or not interaction.cancel_existing or not binding.matches_active:
+            return None
+        existing = self._active_behavior(name)
+        if existing is None or not binding.matches_active(arguments):
+            return None
+        borrowers = self._board.borrowers_of(existing.run_id)
+        for resource, owner in borrowers.items():
+            if self._active[owner].arguments.get("name") not in interaction.replace.get(resource, ()):
+                return None  # Ordinary admission reports the blocking borrower.
+        for owner in dict.fromkeys(borrowers.values()):
+            self._retire(owner, successor=name)
+        self._activity.record(existing.run_id, "reused", request_call_id=call_id)
+        return {**existing.snapshot(), "reused": True, "message": f"Continuing the existing {name} run."}
 
     def _start(self, action, arguments, *, trigger, parent_run_id=None, call_id=None, event=None):
         name = arguments["name"] if action == "run_behavior" else action
@@ -278,9 +299,31 @@ class Runtime:
         else:
             chart, binding, cycles, sdk_arguments = Run, self.profile.bindings[action], 1, arguments
         run = chart(action, arguments, binding, cycles, sdk_arguments, self._board)
-        self._activity.begin(run, name, parent_run_id, call_id, trigger, event)
+        behavior = self.profile.behaviors.get(name) if action == "run_behavior" else None
+        interaction = behavior if behavior and trigger in behavior.interrupt_on else None
         try:
-            run.admit(self._active.values())
+            if binding.prepare:
+                run.sdk_arguments = binding.prepare(run.sdk_arguments)
+            reused = self._continue_matching(name, binding, run.sdk_arguments, interaction, call_id)
+            if reused:
+                return reused
+        except Exception as exc:
+            self._activity.begin(run, name, parent_run_id, call_id, trigger, event)
+            logging.getLogger(__name__).exception("Could not prepare %s", name)
+            run.record_failure(exception_reason(exc))
+            run.fail()
+            return self._archive(run)
+
+        self._activity.begin(run, name, parent_run_id, call_id, trigger, event)
+        preconditions = behavior.preconditions if behavior else {}
+        record = partial(self._activity.record, run.run_id)
+        try:
+            if interaction and (interaction.replace or interaction.cancel_existing):
+                run.check_preconditions(preconditions, record)
+                if run.is_terminated:
+                    return self._archive(run)
+                preconditions = {}
+            run.admit(self._active.values(), interaction, partial(self._retire, successor=name))
         except Exception as exc:
             # A current owner failed to yield. The requesting run has no SDK work to cancel.
             logging.getLogger(__name__).exception("Could not admit run %s", run.run_id)
@@ -293,9 +336,8 @@ class Runtime:
         self._activity.record(run.run_id, "admitted")
 
         try:
-            if action == "run_behavior":
-                run.check_preconditions(self.profile.behaviors[name].preconditions,
-                                        partial(self._activity.record, run.run_id))
+            if preconditions:
+                run.check_preconditions(preconditions, record)
                 if run.is_terminated:
                     return self._archive(run)
             if action == "stop":

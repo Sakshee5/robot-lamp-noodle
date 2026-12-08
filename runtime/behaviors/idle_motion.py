@@ -11,8 +11,9 @@ FREE_MOTION_DELAY_S = 60.0
 
 
 class IdleMotion(Run):
-    def acquire(self, peers):
+    def acquire(self, active_runs, behavior, retire):
         # Another idle run may be waiting without a claim on the board.
+        peers = [run.run_id for run in active_runs if run.binding is self.binding]
         return {resource: peers for resource in self.claims if peers}
 
     def play(self, now):

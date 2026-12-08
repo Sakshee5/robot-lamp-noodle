@@ -9,6 +9,10 @@ from contracts.action_schema import fields, validate
 
 class LampTools:
     def __init__(self, parameters):
+        if parameters:
+            intent = {"type": "boolean", "description": "True when the person requested this action. "
+                      "Use false for a gesture you volunteer."}
+            parameters = {**parameters, "properties": {**parameters["properties"], "user_requested": intent}}
         self.definitions = {"run_behavior": {
             "type": "function", "name": "run_behavior", "strict": False, "parameters": parameters,
             "description": "Run one available lamp behavior per call. Supply its name and any arguments.",
@@ -101,9 +105,10 @@ class LampTools:
                     run_id = values["run_id"]
                     if run_id not in self.watching or lookup(run_id)["arguments"].get("name") != "follow_object":
                         raise ValueError("Choose an active follow_object run from this conversation.")
-                run = execute(call["name"], values, call_id=call["call_id"])
+                requested = values.pop("user_requested", False)
+                run = execute(call["name"], values, call_id=call["call_id"], user_requested=requested)
                 output = self.tool_output(run)
-                if run["status"] == "RUNNING":
+                if run["status"] == "RUNNING" and not run.get("reused"):
                     self.watching[run["run_id"]] = call["call_id"]
             except (ValueError, TypeError, RecursionError) as exc:
                 output = json.dumps({"status": "FAILED", "message": str(exc)})

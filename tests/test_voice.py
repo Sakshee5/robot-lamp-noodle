@@ -116,7 +116,7 @@ class VoiceTest(TestCase):
         self.assertEqual([tool["name"] for tool in tools], ["run_behavior"])
         allowed = set(tools[0]["parameters"]["properties"]["name"]["enum"])
         self.assertTrue({"move_joints", "set_light", "blink", "greet_person"} <= allowed)
-        self.assertTrue(allowed.isdisjoint({"voice_session", "detect_person", "speak", "stop", "idle_motion"}))
+        self.assertTrue(allowed.isdisjoint({"voice_session", "detect_person", "speak", "stop", "idle_motion", "idle_shift"}))
         return run["run_id"]
 
     def behavior(self, name):
@@ -212,18 +212,37 @@ class VoiceTest(TestCase):
             self.wire.tool(call_id, name, values)
             return json.loads(self.event("response.item.create")["item"]["output"])
 
-        tracks.update(monotonic(), 1.5, [Box("book", .3, .4, .2, .2)])
-        locate = call("where", "run_behavior", {"name": "locate_object", "arguments": {"object": "book"}})
+        tracks.update(monotonic(), 1.5, [Box("cell phone", .3, .4, .2, .2)])
+        locate = call("where", "run_behavior", {"name": "locate_object", "arguments": {"object": "cell phone"}})
         follow = call("light", "run_behavior", {"name": "follow_object", "arguments": {
-            "object": "book", "track_id": locate["target"]["track_id"]}})
+            "object": "cell phone", "track_id": locate["target"]["track_id"]}})
         self.assertEqual(follow["status"], "RUNNING")
-        dance = call("dance", "run_behavior", {"name": "dance_gangnam"})["run_id"]
+        for args in ({}, {"user_requested": False}):
+            greet = call("social" + str(len(args)), "run_behavior", {"name": "greet_person", **args})
+            self.assertEqual(greet["error"]["code"], "RESOURCE_BUSY")
+        tracks.update(monotonic(), 1.5, [Box("cell phone", .3, .4, .2, .2)])
+        dance = call("dance", "run_behavior", {"name": "dance_gangnam", "user_requested": True})["run_id"]
         owners = self.runtime.resources()
         self.assertEqual(owners["lamp.motion"], owners["audio.output"])
         self.assertEqual(owners["lamp.motion"], {dance: "write"})
+        for index, song in enumerate(("dance_uptown_funk", "dance_uptown_funk")):
+            cursor = self.runtime.activity()["sequence"]
+            successor = call("switch-" + str(index), "run_behavior", {"name": song, "user_requested": True})
+            self.assertEqual(successor["status"], "RUNNING")
+            self.assertEqual(self.runtime.get(dance)["status"], "CANCELED")
+            dance = successor["run_id"]
+            events = self.runtime.activity(cursor)["events"]
+            self.assertEqual({(e["resource"], e["lender_run_id"]) for e in events if e["kind"] == "inherited"},
+                             {("audio.output", voice), ("lamp.motion", follow["run_id"])})
+            self.assertFalse(any(e["kind"] in ("returned", "lent") for e in events))
+            self.assertEqual(self.runtime.resources()["audio.output"], {dance: "write"})
+            self.assertEqual(self.runtime.resources()["lamp.motion"], {dance: "write"})
+        color = call("color", "run_behavior", {"name": "set_light", "arguments": {"brightness": .5},
+                                               "user_requested": True})
+        self.assertEqual(color["error"]["owners"], {"lamp.led": [dance]})
         denied = call("wrong", "cancel_run", {"run_id": dance})
         self.assertEqual(denied["status"], "FAILED")
-        tracks.update(monotonic(), 1.5, [Box("book", .38, .4, .2, .2)])
+        tracks.update(monotonic(), 1.5, [Box("cell phone", .38, .4, .2, .2)])
         self.runtime.cancel(dance)
         owners = self.runtime.resources()
         self.assertEqual(owners["lamp.motion"], {follow["run_id"]: "write"})
@@ -397,7 +416,7 @@ class VoiceTest(TestCase):
         owner = self.start_voice()
         self.send_audio()
         self.until(lambda: np.any(self.render()))
-        self.wire.tool("dance-call", "run_behavior", {"name": "dance_gangnam"})
+        self.wire.tool("dance-call", "run_behavior", {"name": "dance_gangnam", "user_requested": True})
         item = self.event("response.item.create")["item"]
         self.assertEqual(item["call_id"], "dance-call")
         child = json.loads(item["output"])

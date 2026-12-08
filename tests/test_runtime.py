@@ -25,7 +25,7 @@ class ResourceBoardTest(unittest.TestCase):
         for resource, switch in [("speaker", speaker), ("other", other)]:
             board.acquire(resource, {resource: Access.WRITE}, lend={resource: switch})
         claims = dict.fromkeys(("speaker", "other", "motion"), Access.WRITE)
-        self.assertFalse(board.acquire("dance", claims, borrow={"speaker", "other"}))
+        self.assertFalse(board.acquire("dance", claims, borrow={"speaker": ("speaker",), "other": ("other",)}))
         self.assertEqual(board.release("dance"), {"speaker": ["Could not return speaker: device unavailable"]})
         self.assertEqual(board.snapshot(), {"speaker": {}, "other": {"other": Access.WRITE}, "motion": {}})
         self.assertEqual([call.args for call in other.call_args_list], [(False,), (True,)])
@@ -61,10 +61,10 @@ class ResourceBoardTest(unittest.TestCase):
         board.acquire("voice", claims, lend={"a": switch_a, "b": switch_b})
         original = board.snapshot()
         with self.assertRaisesRegex(RuntimeError, "unavailable"):
-            board.acquire("dance", {"motion": Access.WRITE, **claims}, borrow=claims.keys())
+            board.acquire("dance", {"motion": Access.WRITE, **claims}, borrow=dict.fromkeys(claims, ("voice",)))
         self.assertEqual(board.snapshot(), original)
         self.assertEqual([item.args for item in switch_a.call_args_list], [(False,), (True,)])
-        pause_idle.assert_called_once_with()
+        pause_idle.assert_not_called()
 
     def test_shared_reads_exclusive_writes_and_all_or_nothing_acquisition(self):
         board = ResourceBoard(("a", "b"))
@@ -406,7 +406,7 @@ class RuntimeTest(unittest.TestCase):
     def test_history_eviction_preserves_active_owner(self):
         self.runtime.history_limit = 2
         pulse = self.runtime.run_behavior("pulse", {"cycles": 1})
-        attempts = [self.runtime.run_behavior("set_light", {"brightness": 0}) for _ in range(3)]
+        attempts = [self.runtime.run_behavior("greet_person") for _ in range(3)]
         self.assertTrue(all(run["error"]["code"] == "RESOURCE_BUSY" for run in attempts))
         with self.assertRaises(KeyError):
             self.runtime.get(attempts[0]["run_id"])

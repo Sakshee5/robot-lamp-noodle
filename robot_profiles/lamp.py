@@ -1,6 +1,6 @@
 """Select the lamp's repertoire and bind it to the configured body and peripherals."""
 
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from pathlib import Path
 
 from adapters.lamp import body_resource_map, lamp_bindings
@@ -8,7 +8,6 @@ from adapters.media import HardwareAdapter, bind_device_capability, detection_bi
 from adapters.object_follow import object_bindings
 from adapters.webcam_aim import FixedWebcam, WebcamAiming
 from api.viewer_model import ViewerModel
-from contracts.resource_names import LAMP_MOTION
 from hardware_sdk import MediaDevices
 from hardware_sdk.capability import device_sessions
 from perception.face_detection import FaceDetector
@@ -63,11 +62,8 @@ def lamp_profile(lamp=None, *, hardware=_DEFAULT_HARDWARE, repertoire=BUILTIN_BE
             bindings[capability.name] = bind_device_capability(capability)
 
     for name, clip in DANCE_CLIPS.items():
-        if name in bindings:
-            dance = bindings[name]
-            if player is not None:
-                dance = with_soundtrack(dance, player, clip, lamp.clock)
-            bindings[name] = replace(dance, borrow=dance.borrow | {LAMP_MOTION})
+        if name in bindings and player is not None:
+            bindings[name] = with_soundtrack(bindings[name], player, clip, lamp.clock)
 
     if starts is not None and starts.keys() - repertoire.keys():
         raise ValueError(f"Unknown behavior in start policy: {sorted(starts.keys() - repertoire.keys())}")

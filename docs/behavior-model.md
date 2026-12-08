@@ -43,6 +43,7 @@ A behavior’s duration is independent of its trigger. A launch rule can start a
 - **Read.** `detect_person` and `capture_frame` can read the camera concurrently. An exclusive writer needs the readers to release their claims first.
 - **Write.** A nod can overlap a blink because the first writes the joints and the second writes the LED. A greeting needs both, so it acquires both together and holds them until the run exits.
 - **Lend and borrow.** A conversation can lend its speaker to a dance and keep listening on its microphone. When the dance exits, the still-active conversation regains the speaker.
+- **Replace.** A user can switch dances or redirect a pointing task. The outgoing run ends. A successor dance can inherit the motion and speaker loans directly. The catalog declares which named peers a behavior can borrow from or replace on each resource. [Lamp interactions](behaviors.md#interrupting-an-active-behavior)
 - **Yield.** Idle motion releases the joints between movements and yields to foreground work. The idle behavior stays alive and can move again later.
 
 For the current lamp, the behavior inventory lists the resources each run can claim. The runtime guide shows how to inspect the owners while the robot is running. [Lamp behavior inventory](behaviors.md#behavior-resource-inventory) · [Inspecting the dashboard](runtime-guide.md#read-the-dashboard)

@@ -55,7 +55,7 @@ To start a behavior that has explicit calls enabled, use `POST /api/v1/actions/r
 
 With a webcam configured, the CLI also starts `detect_person`. Look toward the camera for about half a second. The detector emits one `face_alert` for the encounter. The default profile uses the alert to start `greet_person`, which turns the lamp toward the visitor and blinks. An active voice session can say hello alongside the gesture once the person finishes speaking. It stays silent while the speaker is unavailable. The same gesture is available as `lamp.execute("greet_person", {})` in the SDK. Face detection runs locally. Starting with `--visual-grounding` also lets a voice request send a webcam snapshot to the model for object selection.
 
-With the [local YOLO26n model installed](../README.md#follow-a-book-or-mug), the CLI also starts `detect_objects`. Voice can locate and follow a visible book or mug without sending a camera snapshot.
+With the [local YOLO26n model installed](../README.md#follow-a-tabletop-object), the CLI also starts `detect_objects`. Voice can locate and follow a supported tabletop object without sending a camera snapshot.
 
 Face detection treats the whole camera view as one encounter. It re-arms after three seconds of fresh samples with no detected frontal or profile face. Once re-armed, it raises a new alert as soon as it detects a frontal face for half a second. Detection runs independently of voice, so canceling the detector leaves the conversation running. To restart detection, POST `{"name":"detect_person"}` to `/api/v1/actions/run_behavior`. Use `--camera none` to start without camera behaviors.
 
@@ -68,17 +68,17 @@ curl -sS http://127.0.0.1:8765/api/v1/actions/run_behavior \
 
 The receipt includes a run ID. `RUNNING` acknowledges admission while the WebSocket connects. Poll `/api/v1/runs/{run_id}` for provider or device failures. Every run receipt has a human-readable `message` alongside its structured `error`. A second trigger during a conversation receives `RESOURCE_BUSY`.
 
-Under `run_behavior.behaviors`, `voice_session.lend` includes `audio.output`, and the soundtrack dances each list it under `borrow`. Empty lists mean the action has no permission to lend or borrow in that direction. Use `GET /api/v1/resources` to see who currently owns the speaker.
+Under `run_behavior.behaviors`, `lend` lists lendable resources. The incoming behavior’s `borrow` and `replace` maps list eligible peers per resource on this profile. For example, a soundtrack dance can publish `"borrow": {"audio.output": ["voice_session"]}`. Missing peers and unused outputs are omitted. `cancel_existing` controls same-behavior replacement and `interrupt_on` lists the triggers allowed to interrupt active work. Use `GET /api/v1/resources` to see who currently owns the speaker.
 
 | While voice is running | Runtime behavior |
 |---|---|
 | A gesture, joint move, or LED effect is requested | The controller admits the run if its own claims are free. The model receives the receipt and a later terminal outcome for a running tool. |
 | A soundtrack dance is requested over voice or HTTP | Once all its claims are available, the dance borrows the speaker. Voice keeps the microphone, discards playback during the song, and regains the speaker when the dance exits. |
-| A dance encounters a busy motion or LED claim | The dance receives `RESOURCE_BUSY` and voice keeps the speaker. |
+| A dance encounters an unlisted owner of motion or the LED | The dance receives `RESOURCE_BUSY` and voice keeps the speaker. |
 | Voice cannot resume speaker playback after a dance | Both runs end and release their claims. They report `RESOURCE_RETURN_FAILED` and the device reason. A dance that already failed keeps its original error code and includes the speaker error in its message. A new voice session can be started after the device recovers. |
 | Another recording or speech request arrives | It receives `RESOURCE_BUSY` while its device is owned. |
 
-The model calls `run_behavior` with a movement or light behavior name, including `move_joints` and `set_light`. Each accepted command has its own run ID and can finish even if voice disconnects. The existing operator controls `cancel_run` and `stop` remain available over HTTP. For acoustic echo control, use a headset or an echo-canceling host audio device.
+The model calls `run_behavior` with a movement or light behavior name, including `move_joints` and `set_light`. A new run can finish even if voice disconnects. Reaffirming the same tracked object returns the existing run ID with `reused: true`. The existing operator controls `cancel_run` and `stop` remain available over HTTP. For acoustic echo control, use a headset or an echo-canceling host audio device.
 
 ## Configuring behavior starts
 

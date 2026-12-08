@@ -44,15 +44,15 @@ Start the runtime with the laptop webcam and open the simulator. Click **Show we
 
 The unmirrored preview uses the runtime’s host camera. A click gives the lamp a direction. To give it a distance too, the simulator treats the mug as if it were 60 cm in front of the lens. Try holding it roughly that far away. The assumed 62° field of view spans 31° to either side of center, so the preview covers about 72 cm across at that distance. A selected point stays fixed when the mug moves. Aiming preserves the LED setting.
 
-With voice enabled, try “shine light on my face,” then “a little left.” Face selection uses local frontal-face detection. For one-shot visual selection beyond books and mugs, start with `--visual-grounding` and voice enabled. This makes a webcam snapshot available to the OpenAI voice delegate on an explicit visual request. The preview and click controls work without an API key. To run the voice demo with your API key configured:
+With voice enabled, try “shine light on my face,” then “a little left.” Face selection uses local frontal-face detection. For one-shot visual selection beyond the local detector’s tabletop classes, start with `--visual-grounding` and voice enabled. This makes a webcam snapshot available to the OpenAI voice delegate on an explicit visual request. The preview and click controls work without an API key. To run the voice demo with your API key configured:
 
 ```sh
 .venv/bin/python -m runtime --profile lamp --visual-grounding
 ```
 
-## Follow a book or mug
+## Follow a tabletop object
 
-Install the project requirements and download the pinned YOLO26n ONNX Community export once from the project root. The runtime loads the model locally when a webcam is configured.
+Install the project requirements and download the pinned YOLO26n ONNX Community export once from the project root. The runtime loads the model locally when a webcam is configured. It can track objects such as a mug, bottle, book, laptop, keyboard, or cell phone.
 
 ```sh
 .venv/bin/python -m pip install -r requirements.txt

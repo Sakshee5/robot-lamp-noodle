@@ -26,7 +26,9 @@ class Binding:
     result: Callable[[], dict | None] | None = None
     # Only an explicitly permitted borrower can temporarily take a lendable claim.
     lend: dict[str, Callable[[bool], None]] = field(default_factory=dict)
-    borrow: frozenset[str] = frozenset()
+    # Resolve targets without actuating, while the previous run can still continue.
+    prepare: Callable[[dict], dict] | None = None
+    matches_active: Callable[[dict], bool] | None = None
     service: Callable[[Callable, Callable], None] | None = None
     # Each source drains monotonic timestamps for its declared event kind.
     observations: dict[str, Callable[[], Iterable[float]]] = field(default_factory=dict)
@@ -34,7 +36,5 @@ class Binding:
     checks: dict[str, Callable[..., CheckResult]] = field(default_factory=dict)
 
     def __post_init__(self):
-        if self.lend.keys() & self.borrow:
-            raise ValueError("A binding cannot lend and borrow the same resource")
-        if any(self.claims.get(resource) != Access.WRITE for resource in self.lend.keys() | self.borrow):
-            raise ValueError("Lending or borrowing requires a write claim")
+        if any(self.claims.get(resource) != Access.WRITE for resource in self.lend):
+            raise ValueError("Lending requires a write claim")

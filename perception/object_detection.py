@@ -10,7 +10,13 @@ from .object_tracks import Box, ObjectTracks
 
 
 DEFAULT_MODEL = Path(__file__).resolve().parents[1] / "assets" / "models" / "yolo26n.onnx"
-COCO_LABELS = {41: "mug", 73: "book"}
+# Zero-based YOLO class indices. The lamp calls COCO's cup class "mug".
+COCO_LABELS = {
+    39: "bottle", 40: "wine glass", 41: "mug", 42: "fork", 43: "knife", 44: "spoon", 45: "bowl",
+    46: "banana", 47: "apple", 48: "sandwich", 49: "orange",
+    58: "potted plant", 63: "laptop", 64: "mouse", 65: "remote", 66: "keyboard", 67: "cell phone",
+    73: "book", 74: "clock", 75: "vase", 76: "scissors",
+}
 
 
 class Yolo26n:

@@ -1,9 +1,11 @@
 import unittest
+from math import inf, nextafter
 from unittest.mock import patch
 
 from robot_profiles.lamp import lamp_profile
 from robot_sdk import Lamp
 from runtime import Runtime
+from runtime.behaviors.catalog import BUILTIN_BEHAVIORS
 
 
 class IdleMotionTest(unittest.TestCase):
@@ -14,7 +16,18 @@ class IdleMotionTest(unittest.TestCase):
         self.addCleanup(self.runtime.close)
         self.idle = self.runtime.run_behavior("idle_motion")["run_id"]
 
-    def test_wait_repeat_yield_and_restart_after_one_free_minute(self):
+    def test_only_idle_motion_is_exposed_as_a_behavior(self):
+        catalog = self.runtime.actions["run_behavior"]
+        self.assertEqual([name for name in catalog["behaviors"] if name.startswith("idle_")], ["idle_motion"])
+        self.assertNotIn("idle_shift", catalog["parameters"]["properties"]["name"]["enum"])
+        for behavior in BUILTIN_BEHAVIORS.values():
+            for peers in behavior.replace.values():
+                self.assertNotIn("idle_shift", peers)
+        with self.assertRaises(ValueError):
+            self.runtime.run_behavior("idle_shift")
+        self.assertIn("idle_shift", self.lamp.capabilities)
+
+    def test_idle_yields_to_aim_and_waits_one_free_minute_after_arrival(self):
         self.now = 59.99
         self.assertFalse(self.runtime.resources()["lamp.motion"])
         self.assertIsNone(self.runtime.state()["motion"])
@@ -30,15 +43,21 @@ class IdleMotionTest(unittest.TestCase):
         self.assertEqual(duplicate["error"]["owners"], {"lamp.motion": [self.idle]})
         self.now += 0.4
         pose = self.runtime.state()["joints_deg"]
-        nod = self.runtime.run_behavior("nod")
-        self.assertEqual(nod["status"], "RUNNING")
+        aim = self.runtime.run_behavior("aim_light_at", {"x": .85, "y": .2, "aspect": 1.5})
+        self.assertEqual(aim["status"], "RUNNING")
         self.assertEqual(self.runtime.state()["joints_deg"], pose)
-        self.assertEqual(self.runtime.resources()["lamp.motion"], {nod["run_id"]: "write"})
-        self.now += nod["duration_s"]
-        self.assertEqual(self.runtime.get(nod["run_id"])["status"], "SUCCESS")
-        self.now += 59.99
+        self.assertEqual(self.runtime.resources()["lamp.motion"], {aim["run_id"]: "write"})
+        self.now += aim["duration_s"]
+        self.assertEqual(self.runtime.get(aim["run_id"])["status"], "SUCCESS")
+        self.assertFalse(self.runtime.resources()["lamp.motion"])
+        aimed_pose = self.runtime.state()["joints_deg"]
+        deadline = self.now + 60
+        self.now = nextafter(deadline, -inf)
         self.assertIsNone(self.runtime.state()["motion"])
-        self.now += 0.02
+        self.assertEqual(self.runtime.state()["joints_deg"], aimed_pose)
+        self.assertEqual(self.runtime.get(self.idle)["status"], "RUNNING")
+        self.now = nextafter(deadline, inf)
+        self.assertEqual(self.runtime.resources()["lamp.motion"], {self.idle: "write"})
         self.assertEqual(self.runtime.state()["motion"], "idle_shift")
         events = [e["kind"] for e in self.runtime.activity()["events"] if e["run_id"] == self.idle]
         self.assertEqual(events, ["requested", "admitted", "idle_acquired", "idle_yielded", "idle_acquired"])
