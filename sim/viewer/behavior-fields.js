@@ -8,9 +8,18 @@ export function acceptsEmpty(schema) {
     (!schema.anyOf || schema.anyOf.some(acceptsEmpty));
 }
 
-function labeled(container, caption, control) {
+let nextHintId = 0;
+
+function labeled(container, caption, control, description) {
   const label = document.createElement('label');
   label.append(caption, control);
+  if (description) {
+    const hint = document.createElement('small');
+    hint.id = 'behavior-hint-' + (++nextHintId);
+    hint.textContent = description;
+    control.setAttribute('aria-describedby', hint.id);
+    label.append(hint);
+  }
   container.append(label);
 }
 
@@ -68,7 +77,7 @@ function editor(container, schema, caption, required) {
     if (schema.additionalProperties !== false) return jsonEditor(container, schema, caption);
     const fields = Object.entries(schema.properties || {}).map(([key, child]) => {
       const isRequired = schema.required?.includes(key);
-      const title = displayName(key) + (isRequired ? '' : ' (optional)');
+      const title = (child.title || displayName(key)) + (isRequired ? '' : ' (optional)');
       let group = container;
       if (child.type === 'object') {
         group = document.createElement('fieldset');
@@ -97,8 +106,8 @@ function editor(container, schema, caption, required) {
     }
   }
   input.required = Boolean(required);
-  if (schema.description) input.title = schema.description;
-  labeled(container, caption, input);
+  if (schema.examples?.length) input.value = String(schema.examples[0]);
+  labeled(container, caption, input, schema.description);
   return () => {
     if (input.value === '') return undefined;
     if (input.type === 'number') return input.valueAsNumber;

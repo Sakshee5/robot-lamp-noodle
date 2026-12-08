@@ -14,13 +14,17 @@ from runtime.resources import Access
 from .media import bind_device_capability
 
 
-SELECT = fields({"object": {"type": "string", "enum": sorted(TRACKABLE),
+SELECT = fields({"object": {"type": "string", "enum": sorted(TRACKABLE), "examples": ["mug"],
                             "description": "Object category. Mugs and cups share the mug category."},
                  "side": {"type": "string", "enum": ["left", "right"],
                           "description": "Select the leftmost or rightmost matching object."}}, required=("object",))
-FOLLOW = {"type": "object", "anyOf": [SELECT, fields({
-    "object": SELECT["properties"]["object"], "track_id": {"type": "integer", "minimum": 1}
-}, required=("object", "track_id"))]}
+FOLLOW = {"type": "object", "anyOf": [
+    {**SELECT, "title": "By object name"},
+    {**fields({"object": SELECT["properties"]["object"],
+               "track_id": {"type": "integer", "minimum": 1, "title": "Track ID",
+                            "description": "Use the track ID returned by locate_object for this object."}},
+              required=("object", "track_id")), "title": "By known track ID"},
+]}
 
 
 class ObjectFollower:

@@ -16,8 +16,8 @@ from .duplex import DuplexAudio
 
 
 FRAME_PARAMETERS = fields({})
-RECORD_PARAMETERS = fields({"duration_s": number(0.1, 5)}, required=["duration_s"])
-SPEAK_PARAMETERS = fields({"text": {"type": "string", "pattern": r"^(?=[\s\S]*\S)[^\x00]{1,500}$"}},
+RECORD_PARAMETERS = fields({"duration_s": {**number(0.1, 5), "title": "Duration (seconds)", "examples": [1]}}, required=["duration_s"])
+SPEAK_PARAMETERS = fields({"text": {"type": "string", "examples": ["Hello!"], "pattern": r"^(?=[\s\S]*\S)[^\x00]{1,500}$"}},
                           required=["text"])
 
 

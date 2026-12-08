@@ -68,6 +68,7 @@ dd { margin: 0; text-align: right; }
 #behavior-dialog { width: min(410px, calc(100% - 32px)); color: inherit; background: #192125; border: 1px solid #53656b; border-radius: 8px; padding: 22px; }
 #behavior-dialog::backdrop { background: #0a1117ad; }
 #behavior-fields label { display: grid; gap: 5px; margin: 12px 0; font-size: 13px; }
+#behavior-fields small { color: var(--muted); font-size: 12px; line-height: 1.4; }
 #behavior-fields fieldset { border: 1px solid var(--line); margin: 12px 0; min-width: 0; font-size: 13px; }
 #behavior-fields :is(input, select, textarea) { width: 100%; min-width: 0; padding: 7px; color: inherit; background: #10191d; border: 1px solid #53656b; border-radius: 4px; font: inherit; }
 #behavior-fields pre { overflow: auto; font-size: 12px; }

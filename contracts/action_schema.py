@@ -35,7 +35,7 @@ def check_schema(schema, path="arguments"):
     kind = schema.get("type") if isinstance(schema, dict) else None
     if not isinstance(kind, str) or kind not in _KEYWORDS:
         raise ValueError(f"{path}: unsupported schema type {kind!r}")
-    unknown = schema.keys() - _KEYWORDS[kind] - {"type", "title", "description", "anyOf"}
+    unknown = schema.keys() - _KEYWORDS[kind] - {"type", "title", "description", "anyOf", "examples"}
     if unknown:
         raise ValueError(f"{path}: unsupported {kind} keywords {sorted(unknown)}")
     if "anyOf" in schema:
@@ -73,6 +73,12 @@ def check_schema(schema, path="arguments"):
                 re.compile(schema["pattern"])
             except re.error as exc:
                 raise ValueError(f"{path}: invalid pattern: {exc}") from exc
+
+    if "examples" in schema:
+        if not isinstance(schema["examples"], list):
+            raise ValueError(f"{path}: examples must be a list")
+        for index, value in enumerate(schema["examples"]):
+            validate(value, schema, f"{path}.examples[{index}]")
 
 
 def validate(value, schema, path="arguments"):
