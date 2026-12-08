@@ -50,6 +50,8 @@ With voice enabled, try “shine light on my face,” then “a little left.” 
 .venv/bin/python -m runtime --profile lamp --visual-grounding
 ```
 
+Add `--debug-face` to print frontal face counts, profile checks, and raw OpenCV cascade weights in the terminal. These weights measure classifier strength on its own scale. The background detector prints a sample up to once per second and logs immediately when it emits `face_alert` or becomes ready for a new encounter. Each explicit `locate_face` call also logs its result.
+
 ## Follow a tabletop object
 
 Install the project requirements and download the pinned YOLO26n ONNX Community export once from the project root. The runtime loads the model locally when a webcam is configured. It can track objects such as a mug, bottle, book, laptop, keyboard, or cell phone.
@@ -72,6 +74,8 @@ curl -sS http://127.0.0.1:8765/api/v1/actions/run_behavior \
 ```
 
 Use `--object-model PATH` to load this export from another location. Embedded callers pass `object_model=path` to `lamp_profile` and call `runtime.launch()`. [Model card and weights](https://huggingface.co/onnx-community/yolo26n-ONNX/tree/cd2cb0e76124680e4c848d3fc49fdba7ecaf1d32)
+
+Add `--debug-yolo` to print YOLO detections in the terminal up to once per second. Each line includes the five strongest distinct winning labels, any additional labels accepted for tracking, and the best cell phone score across all boxes. Scores below the 50% tracking cutoff are visible. If another label wins the strongest phone candidate's box, the log includes that label and its score.
 
 ## Enable voice
 

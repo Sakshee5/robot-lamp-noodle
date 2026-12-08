@@ -36,6 +36,38 @@ class DetectorTest(TestCase):
         self.assertEqual(found, [Box("book", .2, .3, .1, .1), Box("mug", .4, .5, .3, .2),
                                  Box("cell phone", .7, .6, .1, .2)])
 
+    def test_debug_log_shows_weak_winners_and_the_best_phone_even_if_it_loses(self):
+        logits = np.full((1, 4, 80), -10.)
+        logits[0, 0, [65, 67]] = [2., 1.]  # The best phone proposal wins as remote.
+        logits[0, 1, 67] = -1.              # Another box wins as phone below the cutoff.
+        logits[0, 2, 0] = 3.                # Person is unsupported.
+        logits[0, 3, 39] = 0.               # Bottle qualifies at exactly 50%.
+        frame = np.zeros((16, 32, 3), np.uint8)
+        with patch("onnxruntime.InferenceSession") as session:
+            session.return_value.run.return_value = logits, np.ones((1, 4, 4))
+            model = Yolo26n("weights.onnx")
+            with self.assertNoLogs("perception.object_detection", level="WARNING"), \
+                    patch("perception.object_detection._debug_summary") as summary:
+                self.assertEqual([box.label for box in model.detect(frame)], ["remote", "bottle"])
+                summary.assert_not_called()
+            with self.assertLogs("perception.object_detection", level="DEBUG") as logs, \
+                    patch("perception.object_detection.monotonic", side_effect=[10., 10.9, 11.]):
+                for _ in range(3):
+                    self.assertEqual([box.label for box in model.detect(frame)], ["remote", "bottle"])
+        self.assertEqual(len(logs.output), 2)
+        for line in logs.output:
+            self.assertIn("cell phone 26.9% (below cutoff)", line)
+            self.assertIn("best cell phone 73.1% (same box won by remote 88.1%)", line)
+            self.assertIn("person 95.3% (unsupported)", line)
+            self.assertIn("bottle 50% (accepted)", line)
+
+    def test_debug_log_handles_no_proposals(self):
+        with patch("onnxruntime.InferenceSession") as session:
+            session.return_value.run.return_value = np.empty((1, 0, 80)), np.empty((1, 0, 4))
+            with self.assertLogs("perception.object_detection", level="DEBUG") as logs:
+                self.assertEqual(Yolo26n("weights.onnx").detect(np.zeros((16, 32, 3), np.uint8)), [])
+        self.assertIn("no boxes proposed", logs.output[0])
+
     def test_worker_skips_duplicate_frames_and_clears_failed_or_stopped_scene(self):
         frame = np.zeros((16, 32, 3), np.uint8)
         reader = Mock(side_effect=[(t, frame) for t in [1, 1, 2]] + [OSError("webcam disconnected")])

@@ -24,6 +24,8 @@ def main():
                         help="Allow an explicit visual voice request to send a webcam snapshot to OpenAI.")
     parser.add_argument("--object-model", type=Path, default=DEFAULT_MODEL if DEFAULT_MODEL.is_file() else None,
                         help="Local YOLO26n ONNX Community export. Uses assets/models/yolo26n.onnx when installed.")
+    parser.add_argument("--debug-yolo", action="store_true", help="Log YOLO labels and confidence scores to the terminal.")
+    parser.add_argument("--debug-face", action="store_true", help="Log face detections and alert decisions to the terminal.")
     for name in ("camera", "microphone", "speaker"):
         default = getattr(MediaDevices, name)
         parser.add_argument(f"--{name}", default=default, metavar="DEVICE",
@@ -37,6 +39,10 @@ def main():
     devices = MediaDevices(args.camera, args.microphone, args.speaker)
 
     logging.basicConfig()
+    if args.debug_yolo:
+        logging.getLogger("perception.object_detection").setLevel(logging.DEBUG)
+    if args.debug_face:
+        logging.getLogger("perception.face_detection").setLevel(logging.DEBUG)
     logging.getLogger("voice_harness.live").setLevel(logging.INFO)
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:

@@ -597,20 +597,28 @@ class VoiceTest(TestCase):
         scheduler = ("scheduler", {})
         detect = ("detect_person", {})
         for arguments, expected in [([], [light, scheduler, ("voice_session", {}), detect, nod]),
-                                    (["--no-voice"], [light, scheduler, detect, nod]),
-                                    (["--object-model", __file__], [light, scheduler, ("voice_session", {}),
+                                    (["--no-voice", "--debug-face"], [light, scheduler, detect, nod]),
+                                    (["--debug-yolo", "--object-model", __file__], [light, scheduler, ("voice_session", {}),
                                                                     ("detect_objects", {}), detect, nod]),
                                     (["--camera", "none"], [light, scheduler, ("voice_session", {}), nod]),
-                                    (["--microphone", "none"], [light, scheduler, detect, nod])]:
+                                    (["--microphone", "none", "--debug-yolo", "--debug-face"], [light, scheduler, detect, nod])]:
             with self.subTest(arguments=arguments), patch("runtime.__main__.DEFAULT_MODEL", is_file=lambda: False), \
                     patch("runtime.__main__.RuntimeServer") as server, \
                     patch("runtime.__main__.Runtime") as make_runtime, patch("builtins.print"), \
                     patch.dict("runtime.__main__.PROFILES", test_robot=(profile_with_startup, lambda: model)), \
                     patch("sys.argv", ["runtime", "--profile", "test_robot", *arguments]), \
-                    patch("runtime.__main__.logging"), patch("signal.signal"):
+                    patch("runtime.__main__.logging") as logging, patch("signal.signal"):
                 model = object()
+                loggers = {}
+                logging.getLogger.side_effect = lambda name: loggers.setdefault(name, Mock())
                 runtime = server.return_value.__enter__.return_value.runtime
                 main()
+                for flag, detector in [("--debug-yolo", "perception.object_detection"),
+                                       ("--debug-face", "perception.face_detection")]:
+                    if flag in arguments:
+                        loggers[detector].setLevel.assert_called_once_with(logging.DEBUG)
+                    else:
+                        self.assertNotIn(detector, loggers)
                 self.assertEqual(server.call_args.args, (("127.0.0.1", 8765), make_runtime.return_value, model))
                 reader = server.call_args.kwargs["latest_frame"]
                 self.assertEqual(callable(reader), "--camera" not in arguments)

@@ -7,14 +7,14 @@ from contracts.action_schema import fields
 from contracts.resource_names import CAMERA_RGB, LAMP_MOTION
 from hardware_sdk import DeviceCapability
 from hardware_sdk.camera import Snapshot
-from perception.object_detection import COCO_LABELS
+from perception.object_detection import TRACKABLE
 from perception.object_tracks import FRESH_S, LOST_S
 from runtime.bindings import Binding
 from runtime.resources import Access
 from .media import bind_device_capability
 
 
-SELECT = fields({"object": {"type": "string", "enum": sorted(COCO_LABELS.values()),
+SELECT = fields({"object": {"type": "string", "enum": sorted(TRACKABLE),
                             "description": "Object category. Mugs and cups share the mug category."},
                  "side": {"type": "string", "enum": ["left", "right"],
                           "description": "Select the leftmost or rightmost matching object."}}, required=("object",))
