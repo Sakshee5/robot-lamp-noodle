@@ -8,7 +8,7 @@ from .capabilities.compositions import greeting
 from .capabilities.definitions import Composition, Output
 from .capabilities.idle import idle_gesture, idle_window
 from .capabilities.primitives import DEFAULT_JOINT_DURATION_S, build_primitives
-from .lamp_model import NEUTRAL_POSE_DEG, face_viewer_pose, load_joints, offset_pose
+from .lamp_model import NEUTRAL_POSE_DEG, load_joints, offset_pose
 from .timeline import Timeline
 
 
@@ -93,10 +93,7 @@ class Lamp:
         return end
 
     def _greet_person(self, arguments, now):
-        if "target" in arguments:
-            pose, _ = aiming_pose(arguments["target"], self.joints)
-        else:
-            pose = face_viewer_pose()
+        pose, _ = aiming_pose(arguments["target"], self.joints)
         return self._play(greeting(pose), arguments, now)
 
     def _set_light(self, arguments, now):

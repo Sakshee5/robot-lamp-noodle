@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 from math import isfinite, radians, tan
 
 from contracts.action_schema import fields, number
+from contracts.preconditions import CheckResult
 
 
 IMAGE_POINT = fields({"x": number(0, 1), "y": number(0, 1), "aspect": number(0.25, 4)},
@@ -85,13 +86,14 @@ class WebcamAiming:
                                    "Without a selection, nudge the shade from its current pose.")
 
     def bind_greeting(self, binding, latest_face):
-        def start(arguments, start_at):
-            image = arguments.get("target")
-            if image is None and latest_face is not None:
-                image = latest_face()
-            target = {"target": self.camera.point_on_plane(image)} if image is not None else {}
-            return binding.start(target, start_at)
+        def check_face(max_age_s):
+            if latest_face is None:
+                return CheckResult(False, {}, reason="Greeting requires a configured face detector.")
+            face = latest_face(max_age_s)
+            if face is None:
+                return CheckResult(False, {}, reason="Greeting requires one freshly detected frontal face.")
+            return CheckResult(True, {}, arguments={"target": self.camera.point_on_plane(face)})
 
-        return replace(binding, start=start, parameters=fields({"target": IMAGE_POINT}),
-                       description="Turn, blink, then return to rest. An optional webcam target sets the direction. "
-                                   "By default, turn toward the latest detected face if available or face forward.")
+        return replace(binding, parameters=fields({}), checks={"max_face_age_s": check_face},
+                       check_before_admission=True,
+                       description="Turn toward the single freshly detected face, blink, then return to rest.")

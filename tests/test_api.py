@@ -13,6 +13,7 @@ from xml.etree import ElementTree
 from api.server import RuntimeServer
 from api.viewer_model import ViewerModel
 from hardware_sdk import MediaDevices
+from perception.face_detection import FaceDetector
 from robot_sdk import Lamp
 from robot_profiles.lamp import lamp_profile, lamp_viewer_model
 from runtime import Runtime
@@ -34,7 +35,9 @@ class ApiTest(unittest.TestCase):
                 patch("hardware_sdk.camera.Camera.open", autospec=True), \
                 patch("hardware_sdk.audio.AudioEndpoint.open", autospec=True):
             cls.devices = MediaDevices()
-            profile = lamp_profile(Lamp(lambda: 0.0), hardware=cls.devices)
+            cls.detector = FaceDetector(cls.devices.latest_camera_frame)
+            with patch("robot_profiles.lamp.FaceDetector", return_value=cls.detector):
+                profile = lamp_profile(Lamp(lambda: 0.0), hardware=cls.devices)
         cls.server = RuntimeServer(("127.0.0.1", 0), Runtime(profile), lamp_viewer_model())
         cls.url = f"http://127.0.0.1:{cls.server.server_port}"
         cls.thread = threading.Thread(target=cls.server.serve_forever)
@@ -318,6 +321,13 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(advertised, {"lamp.motion": "write", "lamp.led": "write"})
         self.assertEqual(behavior["behaviors"]["move_joints"]["claims"], behavior["behaviors"]["nod"]["claims"])
         self.assertEqual(behavior["behaviors"]["set_light"]["claims"], behavior["behaviors"]["pulse"]["claims"])
+        with self.assertRaises(HTTPError) as raised:
+            self.action("run_behavior", name="greet_person")
+        with raised.exception as response:
+            self.assertEqual(response.code, 409)
+            self.assertEqual(json.load(response)["error"]["code"], "PRECONDITION_FAILED")
+        self.detector.face_sample = (monotonic(), {"x": .7, "y": .4, "aspect": 4/3})
+        self.addCleanup(setattr, self.detector, "face_sample", None)
         pulse = self.action("run_behavior", name="pulse", arguments={"cycles": 1})
         with self.assertRaises(HTTPError) as raised:
             self.action("run_behavior", name="greet_person")

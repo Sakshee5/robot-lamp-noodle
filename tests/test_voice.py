@@ -196,7 +196,8 @@ class VoiceTest(TestCase):
         self.runtime.close()
         tracks = ObjectTracks()
         devices = MediaDevices()
-        with patch.object(devices._camera, "open"), patch("robot_profiles.lamp.ObjectDetector") as make:
+        with patch.object(devices._camera, "open"), patch("robot_profiles.lamp.ObjectDetector") as make, \
+                patch.object(FaceDetector, "latest_target", return_value={"x": .7, "y": .4, "aspect": 4/3}):
             make.return_value.tracks = tracks
             self.runtime = Runtime(lamp_profile(Lamp(lambda: self.now), hardware=devices, object_model="weights.onnx"))
         self.addCleanup(self.runtime.close)
@@ -363,6 +364,7 @@ class VoiceTest(TestCase):
         self.runtime.close()
         with patch("hardware_sdk.camera.Camera.open"), patch.object(FaceDetector, "start"), \
                 patch.object(FaceDetector, "active", return_value=True), \
+                patch.object(FaceDetector, "latest_target", return_value={"x": .7, "y": .4, "aspect": 4/3}), \
                 patch.object(FaceDetector, "drain_alert_times", return_value=[]) as drain:
             self.runtime = Runtime(lamp_profile(Lamp(lambda: self.now), hardware=MediaDevices()))
             self.addCleanup(self.runtime.close)

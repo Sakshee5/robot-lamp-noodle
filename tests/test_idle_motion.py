@@ -93,7 +93,7 @@ class IdleMotionTest(unittest.TestCase):
             self.runtime.state()
             self.now = 65.001
             self.assertFalse(self.runtime.resources()["lamp.motion"])
-            run = self.runtime.run_behavior("greet_person")
+            run = self.runtime.run_behavior("shy")
             self.now += run["duration_s"]
             self.assertEqual(self.runtime.get(run["run_id"])["status"], "SUCCESS")
             self.now += 59.99
@@ -101,19 +101,29 @@ class IdleMotionTest(unittest.TestCase):
             self.now += 0.02
             self.assertEqual(self.runtime.state()["motion"], "idle_shift")
 
+    def test_greeting_without_detector_leaves_idle_motion_and_light_untouched(self):
+        self.now = 60
+        before = self.runtime.state()
+        owners = self.runtime.resources()
+        self.assertEqual(before["motion"], "idle_shift")
+        failed = self.runtime.run_behavior("greet_person")
+        self.assertEqual(failed["error"]["code"], "PRECONDITION_FAILED")
+        self.assertEqual(self.runtime.state(), before)
+        self.assertEqual(self.runtime.resources(), owners)
+
     def test_only_admissible_motion_interrupts_idle_and_cancel_leaves_new_owner_moving(self):
         self.now = 60
         light = self.runtime.run_behavior("pulse", {"cycles": 1})
-        denied = self.runtime.run_behavior("greet_person")
+        denied = self.runtime.run_behavior("shy")
         self.assertEqual(denied["error"]["owners"], {"lamp.led": [light["run_id"]]})
         self.assertEqual(self.runtime.state()["motion"], "idle_shift")
         self.runtime.cancel(light["run_id"])
         idle, = self.runtime.resources()["lamp.motion"]
-        greeting = self.runtime.run_behavior("greet_person")
-        self.assertEqual(set(greeting["claims"]), {"lamp.motion", "lamp.led"})
+        gesture = self.runtime.run_behavior("shy")
+        self.assertEqual(set(gesture["claims"]), {"lamp.motion", "lamp.led"})
         self.assertEqual(self.runtime.cancel(idle)["status"], "CANCELED")
-        self.assertEqual(self.runtime.state()["motion"], "greet_person")
-        self.now += greeting["duration_s"]
+        self.assertEqual(self.runtime.state()["motion"], "shy")
+        self.now += gesture["duration_s"]
         self.assertTrue(self.runtime.state()["is_neutral"])
         self.now += 10
         self.assertFalse(any(self.runtime.resources().values()))
@@ -169,8 +179,8 @@ class IdleMotionTest(unittest.TestCase):
         idle, = self.runtime.resources()["lamp.motion"]
         with patch.object(self.lamp, "freeze", side_effect=RuntimeError("device busy")), \
                 self.assertLogs("runtime.controller", level="ERROR"):
-            failed = self.runtime.run_behavior("greet_person")
+            failed = self.runtime.run_behavior("shy")
         self.assertEqual(failed["error"]["code"], "EXECUTION_FAILED")
         self.assertEqual(self.runtime.resources(), {"lamp.motion": {idle: "write"}, "lamp.led": {}})
-        self.assertEqual(self.runtime.run_behavior("greet_person")["status"],
+        self.assertEqual(self.runtime.run_behavior("shy")["status"],
                          "RUNNING")

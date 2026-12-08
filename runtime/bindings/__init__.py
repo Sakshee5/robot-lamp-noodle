@@ -36,6 +36,9 @@ class Binding:
     on_observation: dict[str, Callable[[Observation], None]] = field(default_factory=dict)
     checks: dict[str, Callable[..., CheckResult]] = field(default_factory=dict)
 
+    # Cached observations can be checked before acquiring or borrowing any outputs.
+    check_before_admission: bool = False
+
     def __post_init__(self):
         if any(self.claims.get(resource) != Access.WRITE for resource in self.lend):
             raise ValueError("Lending requires a write claim")

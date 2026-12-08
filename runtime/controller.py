@@ -339,7 +339,7 @@ class Runtime:
         preconditions = behavior.preconditions if behavior else {}
         record = partial(self._activity.record, run.run_id)
         try:
-            if interaction and (interaction.replace or interaction.cancel_existing):
+            if binding.check_before_admission or (interaction and (interaction.replace or interaction.cancel_existing)):
                 run.check_preconditions(preconditions, record)
                 if run.is_terminated:
                     return self._archive(run)

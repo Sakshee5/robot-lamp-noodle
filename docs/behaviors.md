@@ -49,7 +49,7 @@ The laptop profile supplies a fixed camera pose, a 62° horizontal field of view
 
 `follow_object` takes the same selector or an object name and a previously located `track_id`. It starts aiming immediately, skips small changes in the detected center, and lends motion to dances while the detector keeps watching. A brief occlusion holds the pose. A full second without a sighting, or an ambiguous association between overlapping detections, ends the run with `reason: target_lost`. A dance retains motion if the target disappears during playback. Cancel the follow run to release its claim explicitly. [Model setup and demo](../README.md#follow-a-tabletop-object)
 
-When `detect_person` has seen exactly one frontal face in its latest sample (up to one second old), `greet_person` aims at the center of that face in the webcam view. It takes the position once at the start of the greeting, blinks after the turn, then returns to neutral. The detector supplies the position even with the webcam panel closed. With no fresh, unambiguous position, the lamp uses its screen-facing greeting.
+When `detect_person` has seen exactly one frontal face in its latest sample (up to one second old), `greet_person` aims at the center of that face in the webcam view. It takes the position once at the start of the greeting, blinks after the turn, then returns to neutral. The detector supplies the position even with the webcam panel closed. If the detector is unavailable or its latest sample has expired, contains no frontal face, or contains several, the run fails with `PRECONDITION_FAILED` before claiming motion or light.
 
 ## Gesture repertoire
 

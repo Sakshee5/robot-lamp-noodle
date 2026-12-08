@@ -157,9 +157,9 @@ class FaceDetector:
             self.face_sample = None
             self.error = exc
 
-    def latest_target(self):
+    def latest_target(self, max_age_s):
         sample = self.face_sample
-        if sample is not None and monotonic() - sample[0] <= Encounter.max_sample_gap_s:
+        if sample is not None and monotonic() - sample[0] <= max_age_s:
             return sample[1].copy()
         return None
 

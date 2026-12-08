@@ -4,7 +4,7 @@ Start Noodle with the [README quickstart](../README.md#run-the-simulator). Run t
 
 ## Read the dashboard
 
-Open **Behaviors** and select **Greet person** to run a greeting with voice off. Each button comes from the active profile’s explicit start policy. A behavior can also have a launch, event, or schedule rule. Use the **…** beside a behavior such as **Blink** to adjust its optional arguments. Behaviors that need input open a form before they run. The panel shows the runtime’s reply, and **Request trace** shows how the run ends.
+Open **Behaviors** and select **Nod** to try a gesture with voice off. **Greet person** requires a single fresh face from `detect_person`. Each button comes from the active profile’s explicit start policy. A behavior can also have a launch, event, or schedule rule. Use the **…** beside a behavior such as **Blink** to adjust its optional arguments. Behaviors that need input open a form before they run. The panel shows the runtime’s reply, and **Request trace** shows how the run ends.
 
 In **Request trace**, look for **detect_person**. Its **Face detected at** field shows the latest encounter in local time. Expand it to see each retained `camera.rgb · face_alert` entry. Look for a separate `greet_person` run to see whether the gesture started or a resource was busy. Both entries are visible with `--no-voice`.
 
@@ -55,7 +55,7 @@ To start a behavior that has explicit calls enabled, use `POST /api/v1/actions/r
 
 ## Voice and speaker ownership
 
-With a webcam configured, the CLI also starts `detect_person`. Look toward the camera for about half a second. The detector emits one `face_alert` for the encounter. The default profile uses the alert to start `greet_person`, which turns the lamp toward the visitor and blinks. An active voice session can say hello alongside the gesture once the person finishes speaking. It stays silent while the speaker is unavailable. The same gesture is available as `lamp.execute("greet_person", {})` in the SDK. Face detection runs locally. Starting with `--visual-grounding` also lets a voice request send a webcam snapshot to the model for object selection.
+With a webcam configured, the CLI also starts `detect_person`. Look toward the camera for about half a second. The detector emits one `face_alert` for the encounter. The default profile uses the alert to start `greet_person`, which turns the lamp toward the visitor and blinks. An active voice session can say hello alongside the gesture once the person finishes speaking. It stays silent while the speaker is unavailable. Face detection runs locally. Starting with `--visual-grounding` also lets a voice request send a webcam snapshot to the model for object selection.
 
 With the [local YOLO26n model installed](../README.md#follow-a-tabletop-object), the CLI also starts `detect_objects`. Voice can locate and follow a supported tabletop object without sending a camera snapshot.
 
@@ -125,7 +125,7 @@ Defaults are `/dev/video0` and the PortAudio default input and output. List audi
 
 ## Control the lamp from Python
 
-For direct control, create a `Lamp` from `robot_sdk` and call `lamp.execute("greet_person", {})`. Each SDK call plays one capability and can replace an in-progress motion or light effect on the same output. For shared control, route all callers through one `Runtime` per robot so resource claims, repetitions, and cancellation apply to every command.
+For direct control, create a `Lamp` from `robot_sdk` and pass a measured face position in meters relative to the base, for example `lamp.execute("greet_person", {"target": {"x": -0.72, "y": 0.18, "z": 0.77}})`. Each SDK call plays one capability and can replace an in-progress motion or light effect on the same output. For shared control, route all callers through one `Runtime` per robot so resource claims, repetitions, and cancellation apply to every command.
 
 When embedding the runtime, have the host poll `runtime.get(run_id)` or call `runtime.state()` in its update loop. Either call advances all active runs, starts any due repetitions, and releases claims for completed runs. This simulation-only example polls a three-nod acknowledgement until it finishes. Use `lamp_profile()` to include the default hardware.
 

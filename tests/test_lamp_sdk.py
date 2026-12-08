@@ -1,13 +1,12 @@
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from math import cos, dist, radians, sin
 from random import Random
 from unittest.mock import patch
 
 from robot_sdk import Lamp
 from robot_sdk.capabilities.compositions import GESTURES
 from robot_sdk.capabilities.definitions import Composition, Output
-from robot_sdk.lamp_model import VIEW_POSITION, VIEW_TARGET
+from robot_sdk.aiming import aiming_pose
 
 
 class LampTest(unittest.TestCase):
@@ -22,7 +21,9 @@ class LampTest(unittest.TestCase):
             "idle_shift", "greet_person", "aim_light_at",
         })
         self.lamp.execute("set_light", {"brightness": 0.4})
-        receipt = self.lamp.execute("greet_person", {})
+        with self.assertRaisesRegex(ValueError, "target"):
+            self.lamp.execute("greet_person", {})
+        receipt = self.lamp.execute("greet_person", {"target": {"x": -.72, "y": .18, "z": .77}})
         self.assertGreater(receipt["duration_s"], 0)
         self.assertEqual(self.lamp.state()["motion"], "greet_person")
         self.assertEqual(self.lamp.state()["light_effect"], "greet_person")
@@ -66,26 +67,23 @@ class LampTest(unittest.TestCase):
         self.now += self.lamp.execute("move_joints", {"joints": rest})["duration_s"]
         self.assertTrue(self.lamp.state()["is_neutral"])
 
-    def test_screen_blink_waits_for_arrival_then_restores_light_and_neutral_pose(self):
-        neutral = self.lamp.state()["joints_deg"]
+    def test_targeted_blink_waits_for_arrival_then_restores_light_and_neutral_pose(self):
+        target = {"x": -.72, "y": .18, "z": .77}
+        expected_pose, _ = aiming_pose(target, self.lamp.joints)
         led = {"brightness": 0.37, "color": "#3499cc"}
         self.lamp.execute("set_light", led)
-        outward = [(p - t) / dist(VIEW_POSITION, VIEW_TARGET) for p, t in zip(VIEW_POSITION, VIEW_TARGET)]
         for yaw in (0, 145):
             with self.subTest(yaw=yaw):
                 self.now += self.lamp.execute("move_joints", {"joints": {"base.yaw": yaw}})["duration_s"]
                 begin = self.now
-                duration = self.lamp.execute("greet_person", {})["duration_s"]
-                arrival = begin + max(0.85, 1.5 * (yaw + 45) / self.lamp.speeds["base.yaw"])
+                start = self.lamp.state()["joints_deg"]
+                duration = self.lamp.execute("greet_person", {"target": target})["duration_s"]
+                arrival = begin + max(.85, *(1.5 * abs(start[k] - v) / self.lamp.speeds[k] for k, v in expected_pose.items()))
                 self.now = arrival + 0.1
                 facing = self.lamp.state()
                 self.assertEqual(facing["led"], led)
                 joints = facing["joints_deg"]
-                self.assertAlmostEqual(joints["shoulder.pitch"] + joints["elbow.pitch"], 0)
-                azimuth = radians(180 + joints["base.yaw"] + joints["neck.yaw"])
-                pitch = radians(joints["head.pitch"])
-                normal = (cos(azimuth) * cos(pitch), sin(azimuth) * cos(pitch), -sin(pitch))
-                self.assertLess(dist(normal, outward), 1e-9)
+                self.assertEqual(joints, expected_pose)
                 self.now = arrival + 0.5
                 self.assertEqual(self.lamp.state()["joints_deg"], joints)
                 self.assertEqual(self.lamp.state()["led"], {**led, "brightness": 0})

@@ -27,11 +27,11 @@ npm --prefix sim ci
 .venv/bin/python -m runtime --profile lamp --no-voice --camera none --microphone none --speaker none
 ```
 
-Open [the simulator](http://127.0.0.1:8765). Leave the server running and paste this into a second terminal to make Noodle greet you. Watch the shade turn toward you and blink, then find `greet_person` in **Request trace**.
+Open [the simulator](http://127.0.0.1:8765). Select **Nod** in **Behaviors** or run the command below in a second terminal. Watch the shade dip, then find `nod` in **Request trace**.
 
 ```sh
 curl -sS http://127.0.0.1:8765/api/v1/actions/run_behavior \
-  -H 'Content-Type: application/json' -d '{"name":"greet_person"}'
+  -H 'Content-Type: application/json' -d '{"name":"nod"}'
 ```
 
 ## Aim at a webcam target

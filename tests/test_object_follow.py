@@ -106,7 +106,8 @@ class FollowTest(TestCase):
             clock.start()
             self.addCleanup(clock.stop)
         lamp = Lamp(lambda: self.now)
-        with patch("robot_profiles.lamp.ObjectDetector", return_value=detector):
+        with patch("robot_profiles.lamp.ObjectDetector", return_value=detector), \
+                patch("perception.face_detection.FaceDetector.latest_target", return_value={"x": .7, "y": .4, "aspect": 4/3}):
             self.runtime = Runtime(lamp_profile(lamp, hardware=HardwareAdapter((), latest_frame=Mock()),
                                                 object_model="weights.onnx", starts={
                                                     "scheduler": StartPolicy(), "detect_person": StartPolicy()}))

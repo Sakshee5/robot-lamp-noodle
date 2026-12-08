@@ -74,13 +74,13 @@ The SDK chooses a base, shoulder, and elbow pose, then uses the arm geometry to 
 
 ## How a greeting runs
 
-A client posts `{"name":"greet_person"}` to `/api/v1/actions/run_behavior`. The runtime resolves the SDK capability and requests write access to both resources. Idle motion yields when both claims can be granted. If a foreground run owns either one, the greeting fails with HTTP 409 before either output starts.
+A client posts `{"name":"greet_person"}` to `/api/v1/actions/run_behavior`. The runtime checks the latest face observation before requesting motion and LED access. A missing, stale, or ambiguous face fails the run with HTTP 409. A successful check supplies the SDK with that face’s position in lamp-base coordinates. Idle motion yields when both claims can be granted. If a foreground run owns either one, the greeting fails with HTTP 409 before either output starts.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Acquiring
     Acquiring --> Running: All claims acquired
-    Acquiring --> Failed: Resource conflict
+    Acquiring --> Failed: Face unavailable or resource conflict
     Running --> Success: Capability finished
     Running --> Canceled: Cancel or stop
     Running --> Failed: Execution error
