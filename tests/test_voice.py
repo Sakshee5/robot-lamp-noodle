@@ -157,6 +157,7 @@ class VoiceTest(TestCase):
             sleep(.005)
             return True, frame
         camera.retrieve.side_effect = retrieve
+        camera.read.side_effect = retrieve
         with patch("hardware_sdk.camera.cv2.VideoCapture", return_value=camera) as open_camera, \
                 patch("perception.face_detection.FaceClassifier.classify", return_value=([{"x": .8, "y": .25, "aspect": 4/3}], True)), \
                 patch.object(FaceDetector, "sample_interval_s", .01):

@@ -1,14 +1,18 @@
-"""Keep a V4L2 camera open and serve its most recent frame."""
+"""Keep a webcam open and serve its most recent frame."""
 
 from base64 import b64encode
 from contextlib import contextmanager
 from dataclasses import dataclass
+import sys
 from threading import Event, Lock, Thread
 from time import monotonic
 
 import cv2
 
 from contracts.preconditions import CAPTURE_MAX_FRAME_AGE_MS, CheckResult
+
+
+DEFAULT_CAMERA = "0" if sys.platform == "win32" else "/dev/video0"
 
 
 @dataclass
@@ -35,17 +39,24 @@ class Camera:
     def open(self):
         if self.opened:
             raise ValueError("camera already has a session owner")
-        capture = cv2.VideoCapture(self.device, cv2.CAP_V4L2)
+        device = self.device
+        if isinstance(device, str) and device.isdecimal():
+            device = int(device)
+        windows = sys.platform == "win32"
+        capture = cv2.VideoCapture(device, cv2.CAP_DSHOW if windows else cv2.CAP_V4L2)
         self.opened = True
         stop, first_frame = Event(), Event()
 
         def read_frames():
             try:
                 while not stop.is_set():
-                    ready, _ = cv2.VideoCapture.waitAny([capture], timeoutNs=250_000_000)
-                    if not ready:
-                        continue
-                    ok, frame = capture.retrieve()
+                    if windows:
+                        ok, frame = capture.read()
+                    else:
+                        ready, _ = cv2.VideoCapture.waitAny([capture], timeoutNs=250_000_000)
+                        if not ready:
+                            continue
+                        ok, frame = capture.retrieve()
                     if not ok:
                         raise RuntimeError("camera stopped delivering frames")
                     with self.lock:

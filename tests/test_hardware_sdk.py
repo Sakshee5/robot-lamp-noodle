@@ -14,6 +14,7 @@ import numpy as np
 import sounddevice as sd
 
 from hardware_sdk import MediaDevices
+from hardware_sdk.camera import Camera
 from robot_profiles.lamp import lamp_profile
 from runtime import Runtime
 
@@ -69,6 +70,7 @@ class MediaSDKTest(unittest.TestCase):
             sleep(.005)
             return True, np.full((48, 64, 3), color[0], dtype=np.uint8)
         camera.retrieve.side_effect = read
+        camera.read.side_effect = read
         with patch("hardware_sdk.camera.cv2.VideoCapture", return_value=camera) as open_camera:
             open_camera.waitAny.return_value = (True, [0])
             runtime = Runtime(lamp_profile(hardware=devices))
@@ -87,6 +89,19 @@ class MediaSDKTest(unittest.TestCase):
             finally:
                 runtime.close()
         camera.release.assert_called_once()
+
+    def test_windows_camera_uses_a_numeric_index_and_reads_frames(self):
+        frame = np.zeros((2, 2, 3), np.uint8)
+        camera = Camera("1")
+        with patch("hardware_sdk.camera.sys.platform", "win32"), \
+                patch("hardware_sdk.camera.cv2.VideoCapture") as open_camera:
+            capture = open_camera.return_value
+            capture.read.return_value = (True, frame)
+            with camera.open():
+                self.assertIs(camera.latest_frame()[1], frame)
+            open_camera.assert_called_once_with(1, cv2.CAP_DSHOW)
+            open_camera.waitAny.assert_not_called()
+            capture.release.assert_called_once()
 
     def test_microphone_discards_idle_samples_and_cancel_keeps_stream_open(self):
         devices = MediaDevices(camera=None, speaker=None)

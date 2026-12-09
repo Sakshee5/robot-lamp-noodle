@@ -1,4 +1,4 @@
-"""Configured Linux media endpoints shared by the profile's device capabilities."""
+"""Configured media endpoints shared by the profile's device capabilities."""
 
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
@@ -10,7 +10,7 @@ from contracts.action_schema import fields, number, validate
 from contracts.resource_names import AUDIO_INPUT, AUDIO_OUTPUT, CAMERA_RGB
 from .capability import DeviceCapability, device_sessions
 from .audio import Microphone, Speaker
-from .camera import Camera
+from .camera import DEFAULT_CAMERA, Camera
 from .speech import synthesize
 from .duplex import DuplexAudio
 
@@ -23,7 +23,7 @@ SPEAK_PARAMETERS = fields({"text": {"type": "string", "examples": ["Hello!"], "p
 
 @dataclass
 class MediaDevices:
-    camera: str | None = "/dev/video0"
+    camera: str | int | None = DEFAULT_CAMERA
     microphone: str | None = "default"
     speaker: str | None = "default"
 
