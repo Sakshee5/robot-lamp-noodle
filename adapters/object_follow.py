@@ -23,7 +23,7 @@ FOLLOW = {"type": "object", "anyOf": [
     {**SELECT, "title": "By object name"},
     {**fields({"object": SELECT["properties"]["object"],
                "track_id": {"type": "integer", "minimum": 1, "title": "Track ID",
-                            "description": "Use the track ID returned by locate_object for this object."}},
+                            "description": "Use this selector only if the object's track ID is already known."}},
               required=("object", "track_id")), "title": "By known track ID"},
 ]}
 
@@ -105,8 +105,9 @@ def object_bindings(detector, aim, clock):
     }
     if aim is not None:
         follower = ObjectFollower(detector.tracks, aim, clock)
-        bindings["follow_object"] = Binding("Shine the light on a visible object and keep it aimed at that "
-                                            "same object as it moves. An existing track_id is optional.", FOLLOW,
+        bindings["follow_object"] = Binding("Locate the named object in view, aim the light at it, and keep "
+                                            "the light on that same object as it moves until it is lost "
+                                            "from view or following is stopped.", FOLLOW,
                                             {**camera, LAMP_MOTION: Access.WRITE}, follower.start, follower.active,
                                             follower.cancel, lend={LAMP_MOTION: follower.switch},
                                             prepare=follower.prepare,

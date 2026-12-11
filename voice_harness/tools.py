@@ -64,7 +64,7 @@ class LampTools:
     @staticmethod
     def receipt(run):
         receipt = {key: run[key] for key in ("run_id", "action", "arguments", "status", "message", "error")}
-        if run["arguments"].get("name") in ("locate_face", "locate_object") and "result" in run:
+        if run["arguments"].get("name") == "locate_face" and "result" in run:
             receipt["target"] = run["result"]
         if run["arguments"].get("name") == "follow_object" and "result" in run:
             receipt["result"] = run["result"]
