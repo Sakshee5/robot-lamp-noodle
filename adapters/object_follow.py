@@ -4,6 +4,7 @@ from math import hypot
 from time import monotonic
 
 from contracts.action_schema import fields
+from contracts.errors import BehaviorFailure
 from contracts.resource_names import CAMERA_RGB, LAMP_MOTION
 from hardware_sdk import DeviceCapability
 from hardware_sdk.camera import Snapshot
@@ -45,6 +46,8 @@ class ObjectFollower:
     def prepare(self, arguments):
         scene = self.tracks.scene
         track = scene.select(arguments)
+        if isinstance(track, BehaviorFailure):
+            return track
         return {"track_id": track.id, "point": scene.target(track)}
 
     def start(self, arguments, start_at):
@@ -85,6 +88,8 @@ def object_bindings(detector, aim, clock):
     def locate(**arguments):
         scene = detector.tracks.scene
         track = scene.select(arguments)
+        if isinstance(track, BehaviorFailure):
+            return Snapshot(track)
         return Snapshot({"track_id": track.id, **scene.target(track)})
 
     camera = {CAMERA_RGB: Access.READ}

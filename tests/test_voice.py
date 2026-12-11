@@ -214,6 +214,15 @@ class VoiceTest(TestCase):
             self.wire.tool(call_id, name, values)
             return json.loads(self.event("response.item.create")["item"]["output"])
 
+        for name in ("locate_object", "follow_object"):
+            tracks.update(monotonic(), 1.5, [])
+            miss = call(name, "run_behavior", {"name": name, "arguments": {"object": "mug"}})
+            self.assertEqual(miss["status"], "FAILED")
+            self.assertEqual(miss["error"], {"code": "BEHAVIOR_FAILED", "message": "No matching mug in view."})
+            event = next(e for e in self.runtime.activity()["events"]
+                         if e["run_id"] == miss["run_id"] and e["kind"] == "failed")
+            self.assertEqual((event["parent_run_id"], event["call_id"], event["message"]), (voice, name, miss["message"]))
+
         tracks.update(monotonic(), 1.5, [Box("cell phone", .3, .4, .2, .2)])
         locate = call("where", "run_behavior", {"name": "locate_object", "arguments": {"object": "cell phone"}})
         follow = call("light", "run_behavior", {"name": "follow_object", "arguments": {
@@ -300,6 +309,14 @@ class VoiceTest(TestCase):
         self.start_voice()
         self.wire.tool("image", "run_behavior", {"name": "capture_frame"})
         self.assertEqual(json.loads(self.event("response.item.create")["item"]["output"])["status"], "FAILED")
+        devices._camera.latest = (monotonic(), np.zeros((48, 64, 3), np.uint8))
+        self.wire.tool("miss", "run_behavior", {"name": "locate_face"})
+        reply = self.event("response.item.create")["item"]
+        self.assertEqual(reply["call_id"], "miss")
+        miss = json.loads(reply["output"])
+        self.assertEqual(miss["status"], "FAILED")
+        self.assertEqual(miss["error"], {"code": "BEHAVIOR_FAILED", "message": "Expected one frontal face, detected 0"})
+        self.assertNotIn("target", miss)
         devices._camera.latest = (monotonic(), np.zeros((48, 64, 3), np.uint8))
         with patch("perception.face_detection.FaceClassifier._boxes", return_value=[(32, 12, 16, 12)]):
             self.wire.tool("face", "run_behavior", {"name": "locate_face"})

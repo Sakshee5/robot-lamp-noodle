@@ -70,6 +70,15 @@ class ApiTest(unittest.TestCase):
                                                   "lamp.led": {blink["run_id"]: "write"},
                                                   "camera.rgb": {}, "audio.input": {}, "audio.output": {}})
 
+    def test_duplicate_scheduler_returns_a_conflict_with_the_reason(self):
+        self.addCleanup(self.action, "stop")
+        self.action("run_behavior", name="scheduler")
+        with self.assertRaises(HTTPError) as duplicate:
+            self.action("run_behavior", name="scheduler")
+        with duplicate.exception as response:
+            self.assertEqual(response.code, 409)
+            self.assertEqual(json.load(response)["error"]["code"], "ALREADY_RUNNING")
+
     def test_nod_and_pulse_then_conflict_cancel_and_retry(self):
         self.addCleanup(self.action, "stop")
         nod = self.action("run_behavior", name="nod")
@@ -141,6 +150,23 @@ class ApiTest(unittest.TestCase):
                 operation.cancel.assert_called_once()
                 clip = Path(__file__).resolve().parents[1] / "assets" / "audio" / filename
                 self.play_clip.assert_called_once_with(path=str(clip))
+
+    def test_face_lookup_distinguishes_a_miss_from_a_classifier_fault(self):
+        with patch("adapters.media.FaceClassifier.classify", return_value=([], False)):
+            self.devices._camera.latest = (monotonic(), object())
+            with self.request("/api/v1/actions/run_behavior", b'{"name":"locate_face"}') as response:
+                self.assertEqual(response.status, 200)
+                miss = json.load(response)
+        self.assertEqual((miss["status"], miss["error"]["code"]), ("FAILED", "BEHAVIOR_FAILED"))
+        with self.request("/api/v1/runs/" + miss["run_id"]) as response:
+            self.assertEqual(json.load(response), miss)
+        with patch("adapters.media.FaceClassifier.classify", side_effect=ValueError("invalid frame")), \
+                self.assertLogs("runtime.controller", level="ERROR"), self.assertRaises(HTTPError) as raised:
+            self.devices._camera.latest = (monotonic(), object())
+            self.action("run_behavior", name="locate_face")
+        with raised.exception as response:
+            self.assertEqual(response.code, 500)
+            self.assertEqual(json.load(response)["error"]["code"], "EXECUTION_FAILED")
 
     def test_frame_capture_is_discoverable_and_returns_media_on_its_run(self):
         with self.request("/api/v1/actions") as response:

@@ -131,8 +131,9 @@ class FollowTest(TestCase):
 
     def test_locate_disambiguate_follow_and_brief_occlusion(self):
         self.update(book(.25), book(.75))
-        with self.assertLogs("runtime.controller"):
+        with self.assertNoLogs("runtime.controller", level="ERROR"):
             ambiguous = self.runtime.run_behavior("follow_object", {"object": "book"})
+        self.assertEqual(ambiguous["error"]["code"], "BEHAVIOR_FAILED")
         self.assertIn("left or right", ambiguous["message"])
         self.assertFalse(self.runtime.resources()["lamp.motion"])
         located = self.runtime.run_behavior("locate_object", {"object": "book", "side": "left"})["result"]
@@ -164,8 +165,9 @@ class FollowTest(TestCase):
         self.assertEqual(self.runtime.get(follower)["status"], "SUCCESS")
         self.assertIsNone(self.target())
         self.now += 1.1
-        with self.assertLogs("runtime.controller"):
+        with self.assertNoLogs("runtime.controller", level="ERROR"):
             run = self.runtime.run_behavior("locate_object", {"object": "book"})
+        self.assertEqual(run["error"]["code"], "BEHAVIOR_FAILED")
         self.assertIn("No fresh", run["message"])
 
     def test_dance_returns_motion_and_uses_the_current_position(self):
@@ -193,7 +195,7 @@ class FollowTest(TestCase):
         follower = self.follow()
         self.update(book(.27), book(.8))
         for arguments in ({"object": "book"}, {"object": "mug"}):
-            with self.assertLogs("runtime.controller"):
+            with self.assertNoLogs("runtime.controller", level="ERROR"):
                 failed = self.runtime.run_behavior("follow_object", arguments)
             self.assertEqual(failed["status"], "FAILED")
             self.assertEqual(self.runtime.resources()["lamp.motion"], {follower: "write"})
@@ -218,7 +220,7 @@ class FollowTest(TestCase):
     def test_new_aim_retires_both_the_dance_and_suspended_follow(self):
         follower = self.follow()
         dance = self.runtime.run_behavior("dance_gangnam")
-        with self.assertLogs("runtime.controller"):
+        with self.assertNoLogs("runtime.controller", level="ERROR"):
             failed = self.runtime.run_behavior("follow_object", {"object": "mug"})
         self.assertEqual(failed["status"], "FAILED")
         self.assertEqual(self.runtime.resources()["lamp.motion"], {dance["run_id"]: "write"})

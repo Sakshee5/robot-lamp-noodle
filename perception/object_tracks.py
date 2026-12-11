@@ -5,6 +5,7 @@ from itertools import count
 from math import hypot, inf
 from time import monotonic
 
+from contracts.errors import BehaviorFailure
 
 FRESH_S = .5
 LOST_S = 1.0
@@ -55,23 +56,23 @@ class Scene:
     def target(self, track):
         return {"x": track.box.x, "y": track.box.y, "aspect": self.aspect}
 
-    def select(self, arguments):
+    def select(self, arguments) -> Track | BehaviorFailure:
         label = arguments["object"]
         side = arguments.get("side")
         track_id = arguments.get("track_id")
         if monotonic() - self.timestamp > FRESH_S:
-            raise ValueError("No fresh object detections. Check that detect_objects is running.")
+            return BehaviorFailure("No fresh object detections. Check that detect_objects is running.")
         matches = [track for track in self.tracks if track.seen == self.timestamp and track.box.label == label
                    and (track_id is None or track.id == track_id)]
         if not matches:
-            raise ValueError(f"No matching {label} in view.")
+            return BehaviorFailure(f"No matching {label} in view.")
         if len(matches) == 1:
             return matches[0]
         if side:
             ordered = sorted(matches, key=lambda track: track.box.x, reverse=side == "right")
             if abs(ordered[0].box.x - ordered[1].box.x) > .02:
                 return ordered[0]
-        raise ValueError(f"Several objects match '{label}'. Specify the left or right one.")
+        return BehaviorFailure(f"Several objects match '{label}'. Specify the left or right one.")
 
 
 class ObjectTracks:

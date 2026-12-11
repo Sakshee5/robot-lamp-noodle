@@ -51,7 +51,7 @@ To start a behavior that has explicit calls enabled, use `POST /api/v1/actions/r
 - `cancel_run` takes `{"run_id":"…"}` and freezes only that run's outputs. Canceling a terminal run returns the recorded outcome. `stop` with `{}` cancels all active runs, including voice.
 - Each run finishes with `SUCCESS`, `CANCELED`, or `FAILED`. All three outcomes release ownership. History is in memory and keeps all active runs and the latest 256 terminal results. Unknown or expired IDs return HTTP 404.
 - The run receipt and terminal activity event carry the reason. A cancellation identifies the individual request, stop command, or runtime shutdown. A failed run reports `RESOURCE_BUSY` with blocking owners, `PRECONDITION_FAILED` with the failed check's reason, or `EXECUTION_FAILED` with the runtime or driver detail. If cleanup also fails, the receipt keeps the original reason and adds the cleanup detail.
-- Invalid arguments return HTTP 400. A device failure during submission returns HTTP 500 with a failed run. For a failure after submission, polling the run returns HTTP 200 with status `FAILED` and an error. The model starts in its resting pose when the process starts.
+- A face or object lookup with no unique target returns HTTP 200 with status `FAILED` and code `BEHAVIOR_FAILED`. Starting or retargeting an object follow uses the same outcome when target selection fails. A duplicate operation rejected with `ALREADY_RUNNING` returns HTTP 409. Invalid arguments return HTTP 400. A device failure during submission returns HTTP 500 with a failed run. For a failure after submission, polling the run returns HTTP 200 with status `FAILED` and an error. The model starts in its resting pose when the process starts.
 
 ## Voice and speaker ownership
 

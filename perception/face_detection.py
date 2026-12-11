@@ -8,6 +8,7 @@ from time import monotonic
 
 import cv2
 
+from contracts.errors import BehaviorFailure
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +99,7 @@ class FaceClassifier:
         if weights is not None:
             logger.debug("locate_face | %s", _debug_faces(targets, present, False, weights))
         if len(targets) != 1:
-            raise ValueError(f"Expected one frontal face, detected {len(targets)}")
+            return BehaviorFailure(f"Expected one frontal face, detected {len(targets)}")
         return targets[0]
 
     def classify(self, frame, check_profile, weights=None):

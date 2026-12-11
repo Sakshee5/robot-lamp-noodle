@@ -1,4 +1,13 @@
-"""Human-readable reasons for device and runtime exceptions."""
+"""Failure outcomes and human-readable reasons for device and runtime exceptions."""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class BehaviorFailure:
+    """The operation completed but could not fulfill the behavior request."""
+
+    message: str
 
 
 def exception_reason(exc):

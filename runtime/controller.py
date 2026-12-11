@@ -10,7 +10,7 @@ from threading import Lock
 from time import monotonic, time
 
 from contracts.action_schema import validate
-from contracts.errors import exception_reason
+from contracts.errors import BehaviorFailure, exception_reason
 
 from .activity import RunActivity
 from .run import Run
@@ -324,7 +324,13 @@ class Runtime:
         interaction = behavior if behavior and trigger in behavior.interrupt_on else None
         try:
             if binding.prepare:
-                run.sdk_arguments = binding.prepare(run.sdk_arguments)
+                prepared = binding.prepare(run.sdk_arguments)
+                if isinstance(prepared, BehaviorFailure):
+                    self._activity.begin(run, name, parent_run_id, call_id, trigger, event)
+                    run.record_failure(prepared.message, code="BEHAVIOR_FAILED")
+                    run.fail()
+                    return self._archive(run)
+                run.sdk_arguments = prepared
             reused = self._continue_matching(name, binding, run.sdk_arguments, interaction, call_id)
             if reused:
                 return reused

@@ -7,6 +7,8 @@ from uuid import uuid4
 
 from statemachine import State, StateChart
 
+from contracts.errors import BehaviorFailure
+
 from .bindings import PhasedPlayback
 from .resources import Access
 
@@ -120,7 +122,11 @@ class Run(StateChart):
         while not self.binding.active(state):
             if not self.remaining:
                 if self.binding.result is not None:
-                    self.result = self.binding.result()
+                    result = self.binding.result()
+                    if isinstance(result, BehaviorFailure):
+                        self.record_failure(result.message, code="BEHAVIOR_FAILED")
+                    else:
+                        self.result = result
                 self.complete()
                 break
             if self.cycle_duration is None:
