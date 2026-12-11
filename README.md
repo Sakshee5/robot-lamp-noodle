@@ -87,7 +87,7 @@ Add `--debug-yolo` to print YOLO detections in the terminal up to once per secon
 
 You need a microphone, a speaker, internet access, and an OpenAI API key with access to the models configured in the [voice session](voice_harness/live.py). During a voice session, the runtime streams microphone audio to OpenAI. On Debian or Ubuntu, install `libportaudio2` for audio. Install `libflite1` if you also want the separate local `speak` behavior.
 
-Noodle reads `OPENAI_API_KEY` from the environment of the process that launches it. Choose whichever setup fits your shell.
+When you run `python -m runtime`, Noodle loads `.env` from the project root. Add `OPENAI_API_KEY=your-key-here` to that file. Git ignores the file, and an `OPENAI_API_KEY` already set in your shell takes precedence. You can also supply the key directly from your shell.
 
 - **For this Bash session**, run `read -rsp 'OpenAI API key: ' OPENAI_API_KEY; echo`, paste the key at the prompt, then run `export OPENAI_API_KEY`. The key stays out of your shell history.
 - **For future Bash sessions**, add `export OPENAI_API_KEY='your-key-here'` to `~/.bashrc`. If it’s already there, just open a new Bash terminal or run `source ~/.bashrc`.
