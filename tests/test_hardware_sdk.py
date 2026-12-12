@@ -1,6 +1,9 @@
 import base64
+from ctypes.util import find_library
 from io import BytesIO
 from pathlib import Path
+from shutil import copyfile
+import sys
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from time import monotonic, sleep
@@ -15,6 +18,7 @@ import sounddevice as sd
 
 from hardware_sdk import MediaDevices
 from hardware_sdk.camera import Camera
+from hardware_sdk.speech import synthesize
 from robot_profiles.lamp import lamp_profile
 from runtime import Runtime
 
@@ -154,8 +158,11 @@ class MediaSDKTest(unittest.TestCase):
                         self.assertLess(monotonic(), deadline)
                         sleep(.005)
                     self.assertTrue(heard.is_set())
-                    speech = devices.speak("Hello, lamp!")
-                    self.assertGreater(speech.duration_s, 0)
+                    with patch("hardware_sdk.media.synthesize",
+                               side_effect=lambda text, destination: copyfile(path, destination)) as tts:
+                        speech = devices.speak("Hello, lamp!")
+                    tts.assert_called_once_with("Hello, lamp!", unittest.mock.ANY)
+                    self.assertAlmostEqual(speech.duration_s, .05)
                     speech.cancel()
                     self.assertFalse(speech.active())
                     output.assert_called_once()
@@ -164,6 +171,17 @@ class MediaSDKTest(unittest.TestCase):
                     stop.set()
                     thread.join()
             output.return_value.close.assert_called_once()
+
+    @unittest.skipUnless(sys.platform.startswith("linux") and find_library("flite") and
+                         find_library("flite_cmu_us_kal"), "Requires the optional Linux Flite voice libraries")
+    def test_local_synthesis_writes_a_nonempty_speech_wave(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "speech.wav"
+            synthesize("Hello, lamp!", path)
+            with wave.open(str(path), "rb") as clip:
+                self.assertEqual(clip.getcomptype(), "NONE")
+                self.assertGreater(clip.getnframes(), 0)
+                self.assertTrue(any(clip.readframes(clip.getnframes())))
 
     def test_unavailable_device_does_not_block_robot_and_reports_failed_run(self):
         devices = MediaDevices(camera=None, speaker=None)
