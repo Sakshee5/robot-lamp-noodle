@@ -1,6 +1,7 @@
 __pycache__/
 node_modules/
 .venv/
+/.env
 .DS_Store
 /assets/audio/gangnam-hook.wav
 /assets/audio/uptown-funk.wav

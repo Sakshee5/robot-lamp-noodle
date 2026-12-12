@@ -1,4 +1,4 @@
-"""Configured Linux media endpoints shared by the profile's device capabilities."""
+"""Configured media endpoints shared by the profile's device capabilities."""
 
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
@@ -10,20 +10,20 @@ from contracts.action_schema import fields, number, validate
 from contracts.resource_names import AUDIO_INPUT, AUDIO_OUTPUT, CAMERA_RGB
 from .capability import DeviceCapability, device_sessions
 from .audio import Microphone, Speaker
-from .camera import Camera
+from .camera import DEFAULT_CAMERA, Camera
 from .speech import synthesize
 from .duplex import DuplexAudio
 
 
 FRAME_PARAMETERS = fields({})
-RECORD_PARAMETERS = fields({"duration_s": number(0.1, 5)}, required=["duration_s"])
-SPEAK_PARAMETERS = fields({"text": {"type": "string", "pattern": r"^(?=[\s\S]*\S)[^\x00]{1,500}$"}},
+RECORD_PARAMETERS = fields({"duration_s": {**number(0.1, 5), "title": "Duration (seconds)", "examples": [1]}}, required=["duration_s"])
+SPEAK_PARAMETERS = fields({"text": {"type": "string", "examples": ["Hello!"], "pattern": r"^(?=[\s\S]*\S)[^\x00]{1,500}$"}},
                           required=["text"])
 
 
 @dataclass
 class MediaDevices:
-    camera: str | None = "/dev/video0"
+    camera: str | int | None = DEFAULT_CAMERA
     microphone: str | None = "default"
     speaker: str | None = "default"
 
@@ -35,7 +35,8 @@ class MediaDevices:
     def __iter__(self) -> Iterator[DeviceCapability]:
         if self.camera is not None:
             yield DeviceCapability("capture_frame", CAMERA_RGB,
-                                   "Return one RGB webcam image as PNG and its aspect (frame width / height).",
+                                   "Return one RGB webcam image as PNG and its aspect (frame width / height). "
+                                   "Use only for an explicit visual request.",
                                    FRAME_PARAMETERS, self.capture_frame, self._camera.open, shared_read=True,
                                    checks={"max_frame_age_ms": self._camera.check_frame_age})
         if self.microphone is not None:

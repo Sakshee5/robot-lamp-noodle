@@ -13,6 +13,15 @@
 </head>
 <body>
   <main>
+    <section class="behavior-rail" aria-label="Behavior controls">
+      <button id="behavior-toggle" aria-expanded="false" aria-controls="behavior-panel">
+        <span>Behaviors</span><span class="rail-chevron" aria-hidden="true">›</span>
+      </button>
+      <div id="behavior-panel" hidden>
+        <div id="behavior-list"></div>
+        <p id="behavior-status" role="status"></p>
+      </div>
+    </section>
     <section class="stage" aria-labelledby="stage-title">
       <canvas aria-label="Live 3D view of the lamp"></canvas>
       <header><h1 id="stage-title">Lamp simulator</h1><span id="connection" class="status" role="status">Connecting</span></header>
@@ -40,6 +49,18 @@
       </section>
     </aside>
   </main>
+  <dialog id="behavior-dialog" aria-labelledby="behavior-title">
+    <form>
+      <h2 id="behavior-title"></h2>
+      <p id="behavior-description"></p>
+      <div id="behavior-fields"></div>
+      <p id="behavior-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" id="behavior-close">Close</button><button type="submit">Run behavior</button>
+      </div>
+    </form>
+  </dialog>
+  <script type="module" src="/sim/behavior-panel.js"></script>
   <script type="module" src="/sim/activity.js"></script>
   <script type="module" src="/sim/main.js"></script>
 </body>

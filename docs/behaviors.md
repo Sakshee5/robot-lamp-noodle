@@ -1,5 +1,7 @@
 # Lamp behaviors
 
+Open the [interactive behavior explorer](../scripts/index.html) to select a behavior, choose an enabled start mode, and trace a request or run ending. Each step includes its implementation source. The diagrams use the lamp profile with camera, microphone, speaker and object model configured. Edit the interface in `scripts/index.html`. Refresh its embedded behavior data with `python -m scripts.render_behavior_diagram`.
+
 Use this reference to look up a behavior’s claims, gesture timing, or soundtrack. For the difference between a behavior, an SDK capability, and a resource, see [How behaviors work](behavior-model.md#four-terms-for-one-greeting).
 
 ## Behavior resource inventory
@@ -43,13 +45,13 @@ Use `{"direction":"left"}` for a horizontal nudge or `{"direction":"up-right"}` 
 
 The laptop profile supplies a fixed camera pose, a 62° horizontal field of view and a working plane 60 cm in front of the lens. At that depth the image spans about 72 cm horizontally. The adapter maps the image point onto this plane and passes an XYZ point to the lamp SDK. Absolute SDK targets take meters in the URDF `base_link` frame, for example `lamp.execute("aim_light_at", {"x": -0.72, "y": 0.18, "z": 0.77})`. The same analytic pointing solver serves aiming and targeted greetings.
 
-`locate_face` returns an aim point for a single frontal face in a fresh frame. Missing or ambiguous faces leave the current aim alone. Opening the webcam preview shares one `preview_camera` read claim across viewers and releases it when the last viewer disconnects.
+`locate_face` returns an aim point for a single frontal face in a fresh frame. If it finds zero or multiple frontal faces, the run returns `FAILED` with code `BEHAVIOR_FAILED` and the detected count. The HTTP action returns this receipt with status 200. A voice session that requested the lookup receives the reason in its tool output and can continue the conversation. Opening the webcam preview shares one `preview_camera` read claim across viewers and releases it when the last viewer disconnects.
 
 `detect_objects` starts at launch with a webcam and the installed YOLO26n model. It keeps local, timestamped tracks for supported tabletop objects. The detector runs in the background. Object sightings update the tracks without triggering a voice response. `locate_object` with `{"object":"book"}` returns a fresh normalized aim point and a `track_id`. With several objects of the requested type, supply `"side":"left"` or `"side":"right"` to select one.
 
-`follow_object` takes the same selector or an object name and a previously located `track_id`. It starts aiming immediately, skips small changes in the detected center, and lends motion to dances while the detector keeps watching. A brief occlusion holds the pose. A full second without a sighting, or an ambiguous association between overlapping detections, ends the run with `reason: target_lost`. A dance retains motion if the target disappears during playback. Cancel the follow run to release its claim explicitly. [Model setup and demo](../README.md#follow-a-tabletop-object)
+`follow_object` takes the same selector or an object name and a previously located `track_id`. It starts aiming immediately, skips small changes in the detected center, and lends motion to dances while the detector keeps watching. A brief occlusion holds the pose. More than a second without a sighting, or an ambiguous association that retires the selected track, ends the run with `reason: target_lost`. A dance retains motion if the target disappears during playback. Cancel the follow run to release its claim explicitly. [Interactive follow walkthrough](../scripts/index.html#follow_object) · [Model setup and demo](../README.md#follow-a-tabletop-object)
 
-When `detect_person` has seen exactly one frontal face in its latest sample (up to one second old), `greet_person` aims at the center of that face in the webcam view. It takes the position once at the start of the greeting, blinks after the turn, then returns to neutral. The detector supplies the position even with the webcam panel closed. With no fresh, unambiguous position, the lamp uses its screen-facing greeting.
+When `detect_person` has seen exactly one frontal face in its latest sample (up to one second old), `greet_person` aims at the center of that face in the webcam view. It takes the position once at the start of the greeting, blinks after the turn, then returns to neutral. The detector supplies the position even with the webcam panel closed. If the detector is unavailable or its latest sample has expired, contains no frontal face, or contains several, the run fails with `PRECONDITION_FAILED` before claiming motion or light.
 
 ## Gesture repertoire
 

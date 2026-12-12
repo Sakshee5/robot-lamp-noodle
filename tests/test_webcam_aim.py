@@ -3,12 +3,13 @@ from dataclasses import asdict, replace
 from math import radians, tan
 from time import monotonic, sleep
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from xml.etree import ElementTree
 
 import cv2
 import numpy as np
 
+from adapters.media import HardwareAdapter
 from adapters.webcam_aim import FixedWebcam
 from api.camera_preview import CameraPreview
 from hardware_sdk import MediaDevices
@@ -97,10 +98,11 @@ class AimTest(TestCase):
     def test_custom_profile_geometry_is_shared_by_aim_greeting_and_viewer(self):
         camera = FixedWebcam(position=(.1, -.1, .8), distance=.8, horizontal_fov_deg=90)
         lamp = Lamp(lambda: self.now)
-        runtime = Runtime(lamp_profile(lamp, hardware=None, webcam=camera))
+        selected = {"x": .75, "y": .25, "aspect": 2}
+        with patch.object(FaceDetector, "latest_target", return_value=selected):
+            runtime = Runtime(lamp_profile(lamp, hardware=HardwareAdapter((), latest_frame=Mock()), webcam=camera))
         self.addCleanup(runtime.close)
         self.assertEqual(lamp_viewer_model(camera).manifest()["webcam"], asdict(camera))
-        selected = {"x": .75, "y": .25, "aspect": 2}
         point = {"x": -.7, "y": .3, "z": 1.0}
         run = runtime.run_behavior("aim_light_at", selected)
         self.assertEqual(run["status"], "RUNNING")
@@ -109,7 +111,9 @@ class AimTest(TestCase):
         self.assertEqual(runtime.state()["aim_target"], {**selected, "limited": False})
         self.now += run["duration_s"]
         pose = runtime.state()["joints_deg"]
-        runtime.run_behavior("greet_person", {"target": selected})
+        with self.assertRaises(ValueError):
+            runtime.run_behavior("greet_person", {"target": selected})
+        self.assertEqual(runtime.run_behavior("greet_person")["status"], "RUNNING")
         self.now = lamp.motion.segments[0].end + .5
         self.assertEqual(runtime.state()["joints_deg"], pose)
         self.assertEqual(runtime.state()["led"]["brightness"], 0)
@@ -234,10 +238,13 @@ class WebcamTargetTest(TestCase):
         run = locate([(32, 12, 16, 12)])
         self.assertEqual(run["result"], {"x": .625, "y": .375, "aspect": 4/3})
         for boxes in ([], [(0, 0, 4, 4)] * 2):
-            with self.assertLogs("runtime.controller", level="ERROR"):
+            with self.assertNoLogs("runtime.controller", level="ERROR"):
                 run = locate(boxes)
             self.assertEqual(run["status"], "FAILED")
-            self.assertEqual(run["error"]["message"], f"Expected one frontal face, detected {len(boxes)}")
+            self.assertEqual(run["error"], {"code": "BEHAVIOR_FAILED",
+                                            "message": f"Expected one frontal face, detected {len(boxes)}"})
+            self.assertNotIn("result", run)
+            self.assertFalse(self.runtime.resources()["camera.rgb"])
         self.devices._camera.latest = (monotonic() - 1, self.frame)
         self.assertEqual(self.runtime.run_behavior("locate_face")["error"]["code"], "PRECONDITION_FAILED")
 

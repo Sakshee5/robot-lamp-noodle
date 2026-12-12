@@ -27,11 +27,11 @@ npm --prefix sim ci
 .venv/bin/python -m runtime --profile lamp --no-voice --camera none --microphone none --speaker none
 ```
 
-Open [the simulator](http://127.0.0.1:8765). Leave the server running and paste this into a second terminal to make Noodle greet you. Watch the shade turn toward you and blink, then find `greet_person` in **Request trace**.
+Open [the simulator](http://127.0.0.1:8765). Select **Nod** in **Behaviors** or run the command below in a second terminal. Watch the shade dip, then find `nod` in **Request trace**.
 
 ```sh
 curl -sS http://127.0.0.1:8765/api/v1/actions/run_behavior \
-  -H 'Content-Type: application/json' -d '{"name":"greet_person"}'
+  -H 'Content-Type: application/json' -d '{"name":"nod"}'
 ```
 
 ## Aim at a webcam target
@@ -41,6 +41,14 @@ Start the runtime with the laptop webcam and open the simulator. Click **Show we
 ```sh
 .venv/bin/python -m runtime --profile lamp --no-voice --microphone none --speaker none
 ```
+
+On Windows, run this in PowerShell. The default Windows camera index is `0`. Try `--camera 1` if a different camera opens.
+
+```powershell
+.\.venv\Scripts\python.exe -m runtime --profile lamp --no-voice --camera 0 --microphone none --speaker none
+```
+
+For an Intel RealSense D435 on Windows, use `--camera realsense-d435`. This opens the D435 RGB module by name and requires `ffmpeg` on PATH.
 
 The unmirrored preview uses the runtime’s host camera. A click gives the lamp a direction. To give it a distance too, the simulator treats the mug as if it were 60 cm in front of the lens. Try holding it roughly that far away. The assumed 62° field of view spans 31° to either side of center, so the preview covers about 72 cm across at that distance. A selected point stays fixed when the mug moves. Aiming preserves the LED setting.
 
@@ -81,7 +89,7 @@ Add `--debug-yolo` to print YOLO detections in the terminal up to once per secon
 
 You need a microphone, a speaker, internet access, and an OpenAI API key with access to the models configured in the [voice session](voice_harness/live.py). During a voice session, the runtime streams microphone audio to OpenAI. On Debian or Ubuntu, install `libportaudio2` for audio. Install `libflite1` if you also want the separate local `speak` behavior.
 
-Noodle reads `OPENAI_API_KEY` from the environment of the process that launches it. Choose whichever setup fits your shell.
+When you run `python -m runtime`, Noodle loads `.env` from the project root. Add `OPENAI_API_KEY=your-key-here` to that file. Git ignores the file, and an `OPENAI_API_KEY` already set in your shell takes precedence. You can also supply the key directly from your shell.
 
 - **For this Bash session**, run `read -rsp 'OpenAI API key: ' OPENAI_API_KEY; echo`, paste the key at the prompt, then run `export OPENAI_API_KEY`. The key stays out of your shell history.
 - **For future Bash sessions**, add `export OPENAI_API_KEY='your-key-here'` to `~/.bashrc`. If it’s already there, just open a new Bash terminal or run `source ~/.bashrc`.

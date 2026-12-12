@@ -4,6 +4,7 @@ from math import hypot
 from time import monotonic
 
 from contracts.action_schema import fields
+from contracts.errors import BehaviorFailure
 from contracts.resource_names import CAMERA_RGB, LAMP_MOTION
 from hardware_sdk import DeviceCapability
 from hardware_sdk.camera import Snapshot
@@ -14,13 +15,17 @@ from runtime.resources import Access
 from .media import bind_device_capability
 
 
-SELECT = fields({"object": {"type": "string", "enum": sorted(TRACKABLE),
+SELECT = fields({"object": {"type": "string", "enum": sorted(TRACKABLE), "examples": ["mug"],
                             "description": "Object category. Mugs and cups share the mug category."},
                  "side": {"type": "string", "enum": ["left", "right"],
                           "description": "Select the leftmost or rightmost matching object."}}, required=("object",))
-FOLLOW = {"type": "object", "anyOf": [SELECT, fields({
-    "object": SELECT["properties"]["object"], "track_id": {"type": "integer", "minimum": 1}
-}, required=("object", "track_id"))]}
+FOLLOW = {"type": "object", "anyOf": [
+    {**SELECT, "title": "By object name"},
+    {**fields({"object": SELECT["properties"]["object"],
+               "track_id": {"type": "integer", "minimum": 1, "title": "Track ID",
+                            "description": "Use this selector only if the object's track ID is already known."}},
+              required=("object", "track_id")), "title": "By known track ID"},
+]}
 
 
 class ObjectFollower:
@@ -41,6 +46,8 @@ class ObjectFollower:
     def prepare(self, arguments):
         scene = self.tracks.scene
         track = scene.select(arguments)
+        if isinstance(track, BehaviorFailure):
+            return track
         return {"track_id": track.id, "point": scene.target(track)}
 
     def start(self, arguments, start_at):
@@ -81,6 +88,8 @@ def object_bindings(detector, aim, clock):
     def locate(**arguments):
         scene = detector.tracks.scene
         track = scene.select(arguments)
+        if isinstance(track, BehaviorFailure):
+            return Snapshot(track)
         return Snapshot({"track_id": track.id, **scene.target(track)})
 
     camera = {CAMERA_RGB: Access.READ}
@@ -96,8 +105,9 @@ def object_bindings(detector, aim, clock):
     }
     if aim is not None:
         follower = ObjectFollower(detector.tracks, aim, clock)
-        bindings["follow_object"] = Binding("Shine the light on a visible object and keep it aimed at that "
-                                            "same object as it moves. An existing track_id is optional.", FOLLOW,
+        bindings["follow_object"] = Binding("Locate the named object in view, aim the light at it, and keep "
+                                            "the light on that same object as it moves until it is lost "
+                                            "from view or following is stopped.", FOLLOW,
                                             {**camera, LAMP_MOTION: Access.WRITE}, follower.start, follower.active,
                                             follower.cancel, lend={LAMP_MOTION: follower.switch},
                                             prepare=follower.prepare,

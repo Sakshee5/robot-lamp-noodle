@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
+from adapters.media import HardwareAdapter
 from hardware_sdk import MediaDevices
 from perception.face_detection import Encounter, FaceClassifier, FaceDetector
 from robot_profiles.lamp import lamp_profile
@@ -115,11 +116,37 @@ class DetectorRunTest(TestCase):
         target = {"x": .75, "y": .25, "aspect": 4/3}
         detector.face_sample = (10, target)
         with patch("perception.face_detection.monotonic", return_value=10.2):
-            self.assertEqual(detector.latest_target(), target)
+            self.assertEqual(detector.latest_target(1.0), target)
         with patch("perception.face_detection.monotonic", return_value=12):
-            self.assertIsNone(detector.latest_target())
+            self.assertIsNone(detector.latest_target(1.0))
         detector.close()
         self.assertIsNone(detector.face_sample)
+
+    def test_greeting_rejects_empty_ambiguous_and_expired_samples_before_admission(self):
+        face = {"x": .75, "y": .25, "aspect": 4/3}
+        def read():
+            detector.stop.set()  # Sample one frame synchronously.
+            return 10, None
+
+        detector = FaceDetector(read)
+        with patch("robot_profiles.lamp.FaceDetector", return_value=detector):
+            runtime = Runtime(lamp_profile(hardware=HardwareAdapter((), latest_frame=read)))
+        self.addCleanup(runtime.close)
+        for faces, now in [([], 10), ([face, {**face, "x": .25}], 10), ([face], 11.01)]:
+            with self.subTest(faces=len(faces), now=now), patch("perception.face_detection.monotonic", return_value=now):
+                detector.face_sample = (9.9, face)
+                detector.stop.clear()
+                classifier = Mock()
+                classifier.classify.return_value = (faces, bool(faces))
+                detector._sample(classifier)
+                self.assertIsNone(detector.error)
+                run = runtime.run_behavior("greet_person")
+                self.assertEqual(run["error"]["code"], "PRECONDITION_FAILED")
+                events = runtime.activity()["events"]
+                self.assertEqual([e["kind"] for e in events if e["run_id"] == run["run_id"]],
+                                 ["requested", "precondition", "failed"])
+                self.assertIsNone(runtime.state()["motion"])
+                self.assertIsNone(runtime.state()["light_effect"])
 
     def test_final_observations_are_traced_with_frame_times_before_cancellation(self):
         devices = MediaDevices(microphone=None, speaker=None)

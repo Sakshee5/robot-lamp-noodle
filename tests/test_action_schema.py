@@ -31,6 +31,16 @@ class ActionSchemaTest(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 validate(value, schema)
 
+    def test_examples_are_validated_and_never_supply_missing_arguments(self):
+        schema = fields({"x": {"type": "number", "minimum": 0, "maximum": 1, "examples": [0.5]}}, required=["x"])
+        check_schema(schema)
+        with self.assertRaisesRegex(ValueError, "missing"):
+            validate({}, schema)
+        for invalid in ("0.5", ["center"], [2]):
+            schema["properties"]["x"]["examples"] = invalid
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "examples"):
+                check_schema(schema)
+
     def test_open_and_closed_objects(self):
         properties = {"value": {"type": "number"}}
         schema = {"type": "object", "properties": properties}

@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 
 from statemachine.exceptions import TransitionNotAllowed
 
+from adapters.media import HardwareAdapter
 from adapters.lamp import LAMP_RESOURCE_BY_OUTPUT
 from robot_profiles.lamp import lamp_profile
 from robot_sdk import Lamp
@@ -255,7 +256,15 @@ class RuntimeTest(unittest.TestCase):
             self.assertIsNone(runtime.state()["light_effect"])
             self.assertEqual(runtime.run_behavior("nod")["status"], "RUNNING")
 
+    def configure_detected_face(self):
+        hardware = HardwareAdapter((), latest_frame=Mock())
+        with patch("perception.face_detection.FaceDetector.latest_target",
+                   return_value={"x": .7, "y": .4, "aspect": 4/3}):
+            self.runtime = Runtime(lamp_profile(self.lamp, hardware=hardware))
+        self.addCleanup(self.runtime.close)
+
     def test_greet_never_starts_motion_when_led_is_busy(self):
+        self.configure_detected_face()
         pose = self.runtime.state()["joints_deg"]
         pulse = self.runtime.run_behavior("pulse", {"cycles": 1})
         greet = self.runtime.run_behavior("greet_person")
@@ -267,9 +276,10 @@ class RuntimeTest(unittest.TestCase):
         self.assertEqual(state["joints_deg"], pose)
         self.assertIsNone(state["motion"])
         self.assertEqual(state["light_effect"], "pulse")
-        self.assertEqual(self.runtime.resources(), {"lamp.motion": {}, "lamp.led": {pulse["run_id"]: "write"}})
+        self.assertEqual(self.runtime.resources(), {"camera.rgb": {}, "lamp.motion": {}, "lamp.led": {pulse["run_id"]: "write"}})
 
     def test_greet_holds_both_claims_until_longer_track_ends(self):
+        self.configure_detected_face()
         start = self.runtime.state()
         run = self.runtime.run_behavior("greet_person")
         owner = {run["run_id"]: "write"}
@@ -281,20 +291,21 @@ class RuntimeTest(unittest.TestCase):
         self.assertEqual(self.runtime.state()["led"]["brightness"], 0)
         self.now = 1.8
         self.assertIsNone(self.runtime.state()["light_effect"])
-        self.assertEqual(self.runtime.resources(), {"lamp.motion": owner, "lamp.led": owner})
+        self.assertEqual(self.runtime.resources(), {"camera.rgb": {}, "lamp.motion": owner, "lamp.led": owner})
         self.now = run["duration_s"]
         self.assertEqual(self.runtime.get(run["run_id"])["status"], "SUCCESS")
         self.assertEqual(self.runtime.state(), start)
-        self.assertEqual(self.runtime.resources(), {"lamp.motion": {}, "lamp.led": {}})
+        self.assertEqual(self.runtime.resources(), {"camera.rgb": {}, "lamp.motion": {}, "lamp.led": {}})
 
     def test_cancel_greet_freezes_and_releases_both_outputs(self):
+        self.configure_detected_face()
         run = self.runtime.run_behavior("greet_person")
         self.now = 0.25
         self.assertEqual(self.runtime.cancel(run["run_id"])["status"], "CANCELED")
         frozen = self.runtime.state()
         self.now = 3
         self.assertEqual(self.runtime.state(), frozen)
-        self.assertEqual(self.runtime.resources(), {"lamp.motion": {}, "lamp.led": {}})
+        self.assertEqual(self.runtime.resources(), {"camera.rgb": {}, "lamp.motion": {}, "lamp.led": {}})
 
     def test_shy_dims_relative_to_current_brightness_and_holds_both_claims(self):
         self.runtime.run_behavior("set_light", {"brightness": 0.4})
@@ -406,7 +417,7 @@ class RuntimeTest(unittest.TestCase):
     def test_history_eviction_preserves_active_owner(self):
         self.runtime.history_limit = 2
         pulse = self.runtime.run_behavior("pulse", {"cycles": 1})
-        attempts = [self.runtime.run_behavior("greet_person") for _ in range(3)]
+        attempts = [self.runtime.run_behavior("shy") for _ in range(3)]
         self.assertTrue(all(run["error"]["code"] == "RESOURCE_BUSY" for run in attempts))
         with self.assertRaises(KeyError):
             self.runtime.get(attempts[0]["run_id"])

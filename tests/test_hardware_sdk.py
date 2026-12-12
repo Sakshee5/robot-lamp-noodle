@@ -1,6 +1,9 @@
 import base64
+from ctypes.util import find_library
 from io import BytesIO
 from pathlib import Path
+from shutil import copyfile
+import sys
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from time import monotonic, sleep
@@ -14,6 +17,8 @@ import numpy as np
 import sounddevice as sd
 
 from hardware_sdk import MediaDevices
+from hardware_sdk.camera import Camera
+from hardware_sdk.speech import synthesize
 from robot_profiles.lamp import lamp_profile
 from runtime import Runtime
 
@@ -69,6 +74,7 @@ class MediaSDKTest(unittest.TestCase):
             sleep(.005)
             return True, np.full((48, 64, 3), color[0], dtype=np.uint8)
         camera.retrieve.side_effect = read
+        camera.read.side_effect = read
         with patch("hardware_sdk.camera.cv2.VideoCapture", return_value=camera) as open_camera:
             open_camera.waitAny.return_value = (True, [0])
             runtime = Runtime(lamp_profile(hardware=devices))
@@ -87,6 +93,19 @@ class MediaSDKTest(unittest.TestCase):
             finally:
                 runtime.close()
         camera.release.assert_called_once()
+
+    def test_windows_camera_uses_a_numeric_index_and_reads_frames(self):
+        frame = np.zeros((2, 2, 3), np.uint8)
+        camera = Camera("1")
+        with patch("hardware_sdk.camera.sys.platform", "win32"), \
+                patch("hardware_sdk.camera.cv2.VideoCapture") as open_camera:
+            capture = open_camera.return_value
+            capture.read.return_value = (True, frame)
+            with camera.open():
+                self.assertIs(camera.latest_frame()[1], frame)
+            open_camera.assert_called_once_with(1, cv2.CAP_DSHOW)
+            open_camera.waitAny.assert_not_called()
+            capture.release.assert_called_once()
 
     def test_microphone_discards_idle_samples_and_cancel_keeps_stream_open(self):
         devices = MediaDevices(camera=None, speaker=None)
@@ -139,8 +158,11 @@ class MediaSDKTest(unittest.TestCase):
                         self.assertLess(monotonic(), deadline)
                         sleep(.005)
                     self.assertTrue(heard.is_set())
-                    speech = devices.speak("Hello, lamp!")
-                    self.assertGreater(speech.duration_s, 0)
+                    with patch("hardware_sdk.media.synthesize",
+                               side_effect=lambda text, destination: copyfile(path, destination)) as tts:
+                        speech = devices.speak("Hello, lamp!")
+                    tts.assert_called_once_with("Hello, lamp!", unittest.mock.ANY)
+                    self.assertAlmostEqual(speech.duration_s, .05)
                     speech.cancel()
                     self.assertFalse(speech.active())
                     output.assert_called_once()
@@ -149,6 +171,17 @@ class MediaSDKTest(unittest.TestCase):
                     stop.set()
                     thread.join()
             output.return_value.close.assert_called_once()
+
+    @unittest.skipUnless(sys.platform.startswith("linux") and find_library("flite") and
+                         find_library("flite_cmu_us_kal"), "Requires the optional Linux Flite voice libraries")
+    def test_local_synthesis_writes_a_nonempty_speech_wave(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "speech.wav"
+            synthesize("Hello, lamp!", path)
+            with wave.open(str(path), "rb") as clip:
+                self.assertEqual(clip.getcomptype(), "NONE")
+                self.assertGreater(clip.getnframes(), 0)
+                self.assertTrue(any(clip.readframes(clip.getnframes())))
 
     def test_unavailable_device_does_not_block_robot_and_reports_failed_run(self):
         devices = MediaDevices(camera=None, speaker=None)

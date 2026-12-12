@@ -4,6 +4,8 @@ Start Noodle with the [README quickstart](../README.md#run-the-simulator). Run t
 
 ## Read the dashboard
 
+Open **Behaviors** and select **Nod** to try a gesture with voice off. **Greet person** requires a single fresh face from `detect_person`. The panel shows behaviors the active profile allows you to start explicitly and hides those it starts at launch, including the default scheduler. Use the **…** beside a behavior such as **Blink** to adjust its optional arguments. Behaviors that need input open a form with editable starting values. For example, **Aim light at** starts at the center of a 4∶3 image. Adjust the values or select **Nudge in a direction**, then choose **Run behavior**. The panel shows the runtime’s reply, and **Request trace** shows how the run ends.
+
 In **Request trace**, look for **detect_person**. Its **Face detected at** field shows the latest encounter in local time. Expand it to see each retained `camera.rgb · face_alert` entry. Look for a separate `greet_person` run to see whether the gesture started or a resource was busy. Both entries are visible with `--no-voice`.
 
 **Resources** shows which runs own each endpoint. Expand a dance in **Request trace** to follow the GPT-Live tool call, speaker loan, and outcome. Reconnecting restores the latest 256 activity events across all runs. The trace contains run metadata and camera observation times. Camera frames, audio and transcripts stay out of the activity stream.
@@ -49,11 +51,11 @@ To start a behavior that has explicit calls enabled, use `POST /api/v1/actions/r
 - `cancel_run` takes `{"run_id":"…"}` and freezes only that run's outputs. Canceling a terminal run returns the recorded outcome. `stop` with `{}` cancels all active runs, including voice.
 - Each run finishes with `SUCCESS`, `CANCELED`, or `FAILED`. All three outcomes release ownership. History is in memory and keeps all active runs and the latest 256 terminal results. Unknown or expired IDs return HTTP 404.
 - The run receipt and terminal activity event carry the reason. A cancellation identifies the individual request, stop command, or runtime shutdown. A failed run reports `RESOURCE_BUSY` with blocking owners, `PRECONDITION_FAILED` with the failed check's reason, or `EXECUTION_FAILED` with the runtime or driver detail. If cleanup also fails, the receipt keeps the original reason and adds the cleanup detail.
-- Invalid arguments return HTTP 400. A device failure during submission returns HTTP 500 with a failed run. For a failure after submission, polling the run returns HTTP 200 with status `FAILED` and an error. The model starts in its resting pose when the process starts.
+- A face or object lookup with no unique target returns HTTP 200 with status `FAILED` and code `BEHAVIOR_FAILED`. Starting or retargeting an object follow uses the same outcome when target selection fails. A duplicate operation rejected with `ALREADY_RUNNING` returns HTTP 409. Invalid arguments return HTTP 400. A device failure during submission returns HTTP 500 with a failed run. For a failure after submission, polling the run returns HTTP 200 with status `FAILED` and an error. The model starts in its resting pose when the process starts.
 
 ## Voice and speaker ownership
 
-With a webcam configured, the CLI also starts `detect_person`. Look toward the camera for about half a second. The detector emits one `face_alert` for the encounter. The default profile uses the alert to start `greet_person`, which turns the lamp toward the visitor and blinks. An active voice session can say hello alongside the gesture once the person finishes speaking. It stays silent while the speaker is unavailable. The same gesture is available as `lamp.execute("greet_person", {})` in the SDK. Face detection runs locally. Starting with `--visual-grounding` also lets a voice request send a webcam snapshot to the model for object selection.
+With a webcam configured, the CLI also starts `detect_person`. Look toward the camera for about half a second. The detector emits one `face_alert` for the encounter. The default profile uses the alert to start `greet_person`, which turns the lamp toward the visitor and blinks. An active voice session can say hello alongside the gesture once the person finishes speaking. It stays silent while the speaker is unavailable. Face detection runs locally. Starting with `--visual-grounding` also lets a voice request send a webcam snapshot to the model for object selection.
 
 With the [local YOLO26n model installed](../README.md#follow-a-tabletop-object), the CLI also starts `detect_objects`. Voice can locate and follow a supported tabletop object without sending a camera snapshot.
 
@@ -123,7 +125,7 @@ Defaults are `/dev/video0` and the PortAudio default input and output. List audi
 
 ## Control the lamp from Python
 
-For direct control, create a `Lamp` from `robot_sdk` and call `lamp.execute("greet_person", {})`. Each SDK call plays one capability and can replace an in-progress motion or light effect on the same output. For shared control, route all callers through one `Runtime` per robot so resource claims, repetitions, and cancellation apply to every command.
+For direct control, create a `Lamp` from `robot_sdk` and pass a measured face position in meters relative to the base, for example `lamp.execute("greet_person", {"target": {"x": -0.72, "y": 0.18, "z": 0.77}})`. Each SDK call plays one capability and can replace an in-progress motion or light effect on the same output. For shared control, route all callers through one `Runtime` per robot so resource claims, repetitions, and cancellation apply to every command.
 
 When embedding the runtime, have the host poll `runtime.get(run_id)` or call `runtime.state()` in its update loop. Either call advances all active runs, starts any due repetitions, and releases claims for completed runs. This simulation-only example polls a three-nod acknowledgement until it finishes. Use `lamp_profile()` to include the default hardware.
 

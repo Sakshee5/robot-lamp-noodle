@@ -4,16 +4,26 @@ from dataclasses import dataclass, replace
 from math import isfinite, radians, tan
 
 from contracts.action_schema import fields, number
+from contracts.preconditions import CheckResult
 
 
-IMAGE_POINT = fields({"x": number(0, 1), "y": number(0, 1), "aspect": number(0.25, 4)},
-                     required=("x", "y", "aspect"))
+IMAGE_POINT = fields({
+    "x": {**number(0, 1), "examples": [0.5], "title": "Horizontal position (X)",
+          "description": "0 is the left edge, 0.5 is the center, and 1 is the right edge."},
+    "y": {**number(0, 1), "examples": [0.5], "title": "Vertical position (Y)",
+          "description": "0 is the top edge, 0.5 is the center, and 1 is the bottom edge."},
+    "aspect": {**number(0.25, 4), "examples": [1.333], "title": "Frame aspect ratio",
+               "description": "Width divided by height. Use 1.333 for a 4∶3 frame or 1.778 for 16∶9."},
+}, required=("x", "y", "aspect"))
 NUDGES = {"left": (-1, 0), "right": (1, 0), "up": (0, -1), "down": (0, 1),
           "up-left": (-1, -1), "up-right": (1, -1), "down-left": (-1, 1), "down-right": (1, 1)}
 IMAGE_STEP = 0.05
 POSE_STEP_DEG = 5
 AIM_PARAMETERS = {"type": "object", "anyOf": [
-    IMAGE_POINT, fields({"direction": {"type": "string", "enum": list(NUDGES)}}, required=("direction",)),
+    {**IMAGE_POINT, "title": "Point in the webcam image",
+     "description": "Use coordinates from an observation or coordinates the person supplied."},
+    {**fields({"direction": {"type": "string", "enum": list(NUDGES), "examples": ["right"]}},
+              required=("direction",)), "title": "Nudge in a direction"},
 ]}
 
 
@@ -80,18 +90,17 @@ class WebcamAiming:
             return duration
 
         return replace(binding, start=start, prepare=prepare, parameters=AIM_PARAMETERS,
-                       description="Aim at webcam coordinates x (left to right), y (top to bottom) "
-                                   "and aspect (frame width / height), or nudge the selected target. "
-                                   "Without a selection, nudge the shade from its current pose.")
+                       description="Aim at a point in the webcam image, or nudge the shade in a direction.")
 
     def bind_greeting(self, binding, latest_face):
-        def start(arguments, start_at):
-            image = arguments.get("target")
-            if image is None and latest_face is not None:
-                image = latest_face()
-            target = {"target": self.camera.point_on_plane(image)} if image is not None else {}
-            return binding.start(target, start_at)
+        def check_face(max_age_s):
+            if latest_face is None:
+                return CheckResult(False, {}, reason="Greeting requires a configured face detector.")
+            face = latest_face(max_age_s)
+            if face is None:
+                return CheckResult(False, {}, reason="Greeting requires one freshly detected frontal face.")
+            return CheckResult(True, {}, arguments={"target": self.camera.point_on_plane(face)})
 
-        return replace(binding, start=start, parameters=fields({"target": IMAGE_POINT}),
-                       description="Turn, blink, then return to rest. An optional webcam target sets the direction. "
-                                   "By default, turn toward the latest detected face if available or face forward.")
+        return replace(binding, parameters=fields({}), checks={"max_face_age_s": check_face},
+                       check_before_admission=True,
+                       description="Turn toward the single freshly detected face, blink, then return to rest.")

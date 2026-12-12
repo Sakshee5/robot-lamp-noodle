@@ -1,7 +1,7 @@
 """Lamp model assets, neutral pose in degrees, and URDF joint limits."""
 
 from dataclasses import dataclass
-from math import atan2, degrees, hypot
+from math import degrees
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -37,16 +37,6 @@ def _arm_geometry():
 
 
 ARM = _arm_geometry()
-
-
-def face_viewer_pose():
-    # Orthographic sight lines are parallel. Aim along the outward screen normal.
-    x, y, z = (eye - target for eye, target in zip(VIEW_POSITION, VIEW_TARGET))
-    # Opposite shoulder/elbow angles leave the neck upright. The head mount adds 180° yaw.
-    base = -45
-    return {"base.yaw": base, "shoulder.pitch": 24, "elbow.pitch": -24,
-            "neck.yaw": degrees(atan2(y, x)) - 180 - base,
-            "head.pitch": -degrees(atan2(z, hypot(x, y)))}
 
 
 @dataclass(frozen=True)

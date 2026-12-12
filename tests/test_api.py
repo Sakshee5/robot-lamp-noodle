@@ -13,6 +13,7 @@ from xml.etree import ElementTree
 from api.server import RuntimeServer
 from api.viewer_model import ViewerModel
 from hardware_sdk import MediaDevices
+from perception.face_detection import FaceDetector
 from robot_sdk import Lamp
 from robot_profiles.lamp import lamp_profile, lamp_viewer_model
 from runtime import Runtime
@@ -34,7 +35,9 @@ class ApiTest(unittest.TestCase):
                 patch("hardware_sdk.camera.Camera.open", autospec=True), \
                 patch("hardware_sdk.audio.AudioEndpoint.open", autospec=True):
             cls.devices = MediaDevices()
-            profile = lamp_profile(Lamp(lambda: 0.0), hardware=cls.devices)
+            cls.detector = FaceDetector(cls.devices.latest_camera_frame)
+            with patch("robot_profiles.lamp.FaceDetector", return_value=cls.detector):
+                profile = lamp_profile(Lamp(lambda: 0.0), hardware=cls.devices)
         cls.server = RuntimeServer(("127.0.0.1", 0), Runtime(profile), lamp_viewer_model())
         cls.url = f"http://127.0.0.1:{cls.server.server_port}"
         cls.thread = threading.Thread(target=cls.server.serve_forever)
@@ -66,6 +69,15 @@ class ApiTest(unittest.TestCase):
             self.assertEqual(json.load(response), {"lamp.motion": {nods["run_id"]: "write"},
                                                   "lamp.led": {blink["run_id"]: "write"},
                                                   "camera.rgb": {}, "audio.input": {}, "audio.output": {}})
+
+    def test_duplicate_scheduler_returns_a_conflict_with_the_reason(self):
+        self.addCleanup(self.action, "stop")
+        self.action("run_behavior", name="scheduler")
+        with self.assertRaises(HTTPError) as duplicate:
+            self.action("run_behavior", name="scheduler")
+        with duplicate.exception as response:
+            self.assertEqual(response.code, 409)
+            self.assertEqual(json.load(response)["error"]["code"], "ALREADY_RUNNING")
 
     def test_nod_and_pulse_then_conflict_cancel_and_retry(self):
         self.addCleanup(self.action, "stop")
@@ -138,6 +150,23 @@ class ApiTest(unittest.TestCase):
                 operation.cancel.assert_called_once()
                 clip = Path(__file__).resolve().parents[1] / "assets" / "audio" / filename
                 self.play_clip.assert_called_once_with(path=str(clip))
+
+    def test_face_lookup_distinguishes_a_miss_from_a_classifier_fault(self):
+        with patch("adapters.media.FaceClassifier.classify", return_value=([], False)):
+            self.devices._camera.latest = (monotonic(), object())
+            with self.request("/api/v1/actions/run_behavior", b'{"name":"locate_face"}') as response:
+                self.assertEqual(response.status, 200)
+                miss = json.load(response)
+        self.assertEqual((miss["status"], miss["error"]["code"]), ("FAILED", "BEHAVIOR_FAILED"))
+        with self.request("/api/v1/runs/" + miss["run_id"]) as response:
+            self.assertEqual(json.load(response), miss)
+        with patch("adapters.media.FaceClassifier.classify", side_effect=ValueError("invalid frame")), \
+                self.assertLogs("runtime.controller", level="ERROR"), self.assertRaises(HTTPError) as raised:
+            self.devices._camera.latest = (monotonic(), object())
+            self.action("run_behavior", name="locate_face")
+        with raised.exception as response:
+            self.assertEqual(response.code, 500)
+            self.assertEqual(json.load(response)["error"]["code"], "EXECUTION_FAILED")
 
     def test_frame_capture_is_discoverable_and_returns_media_on_its_run(self):
         with self.request("/api/v1/actions") as response:
@@ -318,6 +347,13 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(advertised, {"lamp.motion": "write", "lamp.led": "write"})
         self.assertEqual(behavior["behaviors"]["move_joints"]["claims"], behavior["behaviors"]["nod"]["claims"])
         self.assertEqual(behavior["behaviors"]["set_light"]["claims"], behavior["behaviors"]["pulse"]["claims"])
+        with self.assertRaises(HTTPError) as raised:
+            self.action("run_behavior", name="greet_person")
+        with raised.exception as response:
+            self.assertEqual(response.code, 409)
+            self.assertEqual(json.load(response)["error"]["code"], "PRECONDITION_FAILED")
+        self.detector.face_sample = (monotonic(), {"x": .7, "y": .4, "aspect": 4/3})
+        self.addCleanup(setattr, self.detector, "face_sample", None)
         pulse = self.action("run_behavior", name="pulse", arguments={"cycles": 1})
         with self.assertRaises(HTTPError) as raised:
             self.action("run_behavior", name="greet_person")

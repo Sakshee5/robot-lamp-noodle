@@ -10,18 +10,20 @@ from contracts.action_schema import fields, validate
 class LampTools:
     def __init__(self, parameters):
         if parameters:
-            intent = {"type": "boolean", "description": "True when the person requested this action. "
-                      "Use false for a gesture you volunteer."}
+            intent = {"type": "boolean", "description": "Use true for a requested action and for each step needed "
+                      "to fulfill the request. Use false for a gesture you volunteer."}
             parameters = {**parameters, "properties": {**parameters["properties"], "user_requested": intent}}
         self.definitions = {"run_behavior": {
             "type": "function", "name": "run_behavior", "strict": False, "parameters": parameters,
-            "description": "Run one available lamp behavior per call. Supply its name and any arguments.",
+            "description": "Run one available lamp behavior per call. Submit a newly requested behavior or target "
+                           "directly, even if another run is active. The controller resolves conflicts.",
         }} if parameters is not None else {}
         if parameters and "follow_object" in parameters["properties"]["name"]["enum"]:
             self.definitions["cancel_run"] = {
                 "type": "function", "name": "cancel_run", "strict": False,
                 "parameters": fields({"run_id": {"type": "string"}}, required=("run_id",)),
-                "description": "Stop a follow_object run started in this conversation. Use its run_id.",
+                "description": "When the person asks to stop following, pass the run_id of the active "
+                               "follow_object run started in this conversation.",
             }
         self.pending = {}
         self.seen = set()
@@ -64,7 +66,7 @@ class LampTools:
     @staticmethod
     def receipt(run):
         receipt = {key: run[key] for key in ("run_id", "action", "arguments", "status", "message", "error")}
-        if run["arguments"].get("name") in ("locate_face", "locate_object") and "result" in run:
+        if run["arguments"].get("name") == "locate_face" and "result" in run:
             receipt["target"] = run["result"]
         if run["arguments"].get("name") == "follow_object" and "result" in run:
             receipt["result"] = run["result"]

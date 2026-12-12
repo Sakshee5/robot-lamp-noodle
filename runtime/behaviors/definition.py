@@ -75,7 +75,7 @@ class Behavior:
         if "cycles" in properties:
             raise ValueError(f"{self.capability} already declares a cycles argument")
         # Bound the number of SDK starts a late refresh can replay in one request.
-        cycles = {"type": "integer", "minimum": 1, "maximum": 1000}
+        cycles = {"type": "integer", "minimum": 1, "maximum": 1000, "examples": [min(self.cycles, 1000)]}
         return {**parameters, "properties": {**properties, "cycles": cycles}}
 
     def resolve(self, binding, arguments):

@@ -1,3 +1,5 @@
+import {runBehavior} from './behaviors.js';
+
 function place(marker, point) {
   marker.hidden = !point || point.x < 0 || point.x > 1 || point.y < 0 || point.y > 1;
   if (!marker.hidden) {
@@ -69,12 +71,7 @@ export function createAimPanel(render) {
 
   async function aim(args) {
     try {
-      const response = await fetch('/api/v1/actions/run_behavior', {
-        method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({name: 'aim_light_at', arguments: args}),
-      });
-      const run = await response.json();
-      if (!response.ok) throw new Error(run.message || run.error || 'Aim request failed');
+      await runBehavior('aim_light_at', args);
       status.textContent = feed ? 'Webcam live' : 'Aim pad · Webcam off';
     } catch (error) {
       status.textContent = error.message;

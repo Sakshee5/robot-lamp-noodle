@@ -101,7 +101,11 @@ class RuntimeRequestHandler(BaseHTTPRequestHandler):
             return self.json(400, {"error": str(exc)})
         code = 200
         if result["status"] == "FAILED" and action != "cancel_run":
-            code = 409 if result["error"]["code"] in ("RESOURCE_BUSY", "PRECONDITION_FAILED") else 500
+            failure = result["error"]["code"]
+            if failure in ("RESOURCE_BUSY", "PRECONDITION_FAILED", "ALREADY_RUNNING"):
+                code = 409
+            elif failure != "BEHAVIOR_FAILED":
+                code = 500
         self.json(code, result)
 
     def camera_preview(self):
@@ -120,7 +124,7 @@ class RuntimeRequestHandler(BaseHTTPRequestHandler):
                         started = True
                     self.write_event({"jpeg": b64encode(frame).decode("ascii")})
                     time.sleep(0.1)
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
         except (RuntimeError, ValueError, KeyError) as exc:
             if not started:
@@ -153,7 +157,7 @@ class RuntimeRequestHandler(BaseHTTPRequestHandler):
                     self.wfile.flush()
                     last_write = time.monotonic()
                 time.sleep(0.2)
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
 
     def events(self):
@@ -167,5 +171,5 @@ class RuntimeRequestHandler(BaseHTTPRequestHandler):
                     self.write_event(state)
                     previous, last_write = state, now
                 time.sleep(1 / 30)
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass

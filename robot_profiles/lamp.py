@@ -102,7 +102,7 @@ def lamp_profile(lamp=None, *, hardware=_DEFAULT_HARDWARE, repertoire=BUILTIN_BE
     if "voice_session" in requested and adapter.voice_audio is not None:
         if "voice_session" in bindings:
             raise ValueError("Duplicate capability in lamp profile: voice_session")
-        voice_capabilities = {*lamp.capabilities, "locate_face", "locate_object", "follow_object"}
+        voice_capabilities = {*lamp.capabilities, "locate_face", "follow_object"}
         if visual_grounding:
             voice_capabilities.add("capture_frame")
         voice_repertoire = {name: spec for name, spec in repertoire.items()

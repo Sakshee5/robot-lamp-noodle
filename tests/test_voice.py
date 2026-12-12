@@ -157,6 +157,7 @@ class VoiceTest(TestCase):
             sleep(.005)
             return True, frame
         camera.retrieve.side_effect = retrieve
+        camera.read.side_effect = retrieve
         with patch("hardware_sdk.camera.cv2.VideoCapture", return_value=camera) as open_camera, \
                 patch("perception.face_detection.FaceClassifier.classify", return_value=([{"x": .8, "y": .25, "aspect": 4/3}], True)), \
                 patch.object(FaceDetector, "sample_interval_s", .01):
@@ -196,7 +197,8 @@ class VoiceTest(TestCase):
         self.runtime.close()
         tracks = ObjectTracks()
         devices = MediaDevices()
-        with patch.object(devices._camera, "open"), patch("robot_profiles.lamp.ObjectDetector") as make:
+        with patch.object(devices._camera, "open"), patch("robot_profiles.lamp.ObjectDetector") as make, \
+                patch.object(FaceDetector, "latest_target", return_value={"x": .7, "y": .4, "aspect": 4/3}):
             make.return_value.tracks = tracks
             self.runtime = Runtime(lamp_profile(Lamp(lambda: self.now), hardware=devices, object_model="weights.onnx"))
         self.addCleanup(self.runtime.close)
@@ -204,7 +206,8 @@ class VoiceTest(TestCase):
         tools = self.event("session.start")["session"]["delegation"]["responses"]["tools"]
         self.assertEqual([tool["name"] for tool in tools], ["run_behavior", "cancel_run"])
         names = tools[0]["parameters"]["properties"]["name"]["enum"]
-        self.assertTrue({"locate_object", "follow_object"} <= set(names))
+        self.assertIn("follow_object", names)
+        self.assertNotIn("locate_object", json.dumps(tools))
         self.assertNotIn("capture_frame", names)
         self.assertNotIn("detect_objects", names)
 
@@ -212,10 +215,16 @@ class VoiceTest(TestCase):
             self.wire.tool(call_id, name, values)
             return json.loads(self.event("response.item.create")["item"]["output"])
 
+        tracks.update(monotonic(), 1.5, [])
+        miss = call("miss", "run_behavior", {"name": "follow_object", "arguments": {"object": "mug"}})
+        self.assertEqual(miss["status"], "FAILED")
+        self.assertEqual(miss["error"], {"code": "BEHAVIOR_FAILED", "message": "No matching mug in view."})
+        event = next(e for e in self.runtime.activity()["events"]
+                     if e["run_id"] == miss["run_id"] and e["kind"] == "failed")
+        self.assertEqual((event["parent_run_id"], event["call_id"], event["message"]), (voice, "miss", miss["message"]))
+
         tracks.update(monotonic(), 1.5, [Box("cell phone", .3, .4, .2, .2)])
-        locate = call("where", "run_behavior", {"name": "locate_object", "arguments": {"object": "cell phone"}})
-        follow = call("light", "run_behavior", {"name": "follow_object", "arguments": {
-            "object": "cell phone", "track_id": locate["target"]["track_id"]}})
+        follow = call("light", "run_behavior", {"name": "follow_object", "arguments": {"object": "cell phone"}})
         self.assertEqual(follow["status"], "RUNNING")
         for args in ({}, {"user_requested": False}):
             greet = call("social" + str(len(args)), "run_behavior", {"name": "greet_person", **args})
@@ -299,6 +308,14 @@ class VoiceTest(TestCase):
         self.wire.tool("image", "run_behavior", {"name": "capture_frame"})
         self.assertEqual(json.loads(self.event("response.item.create")["item"]["output"])["status"], "FAILED")
         devices._camera.latest = (monotonic(), np.zeros((48, 64, 3), np.uint8))
+        self.wire.tool("miss", "run_behavior", {"name": "locate_face"})
+        reply = self.event("response.item.create")["item"]
+        self.assertEqual(reply["call_id"], "miss")
+        miss = json.loads(reply["output"])
+        self.assertEqual(miss["status"], "FAILED")
+        self.assertEqual(miss["error"], {"code": "BEHAVIOR_FAILED", "message": "Expected one frontal face, detected 0"})
+        self.assertNotIn("target", miss)
+        devices._camera.latest = (monotonic(), np.zeros((48, 64, 3), np.uint8))
         with patch("perception.face_detection.FaceClassifier._boxes", return_value=[(32, 12, 16, 12)]):
             self.wire.tool("face", "run_behavior", {"name": "locate_face"})
             item = json.loads(self.event("response.item.create")["item"]["output"])
@@ -363,6 +380,7 @@ class VoiceTest(TestCase):
         self.runtime.close()
         with patch("hardware_sdk.camera.Camera.open"), patch.object(FaceDetector, "start"), \
                 patch.object(FaceDetector, "active", return_value=True), \
+                patch.object(FaceDetector, "latest_target", return_value={"x": .7, "y": .4, "aspect": 4/3}), \
                 patch.object(FaceDetector, "drain_alert_times", return_value=[]) as drain:
             self.runtime = Runtime(lamp_profile(Lamp(lambda: self.now), hardware=MediaDevices()))
             self.addCleanup(self.runtime.close)

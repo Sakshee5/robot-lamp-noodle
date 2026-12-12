@@ -4,6 +4,8 @@ import signal
 from dataclasses import replace
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 from api.server import RuntimeServer
 from api.static_files import URDF_LOADER_DIR
 from hardware_sdk import MediaDevices
@@ -36,6 +38,7 @@ def main():
         parser.error(f"Object detection model does not exist: {args.object_model}")
     if not (URDF_LOADER_DIR / "URDFLoader.js").is_file():
         parser.exit(1, "Install the viewer dependencies with: npm --prefix sim ci\n")
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env", encoding="utf-8-sig")
     devices = MediaDevices(args.camera, args.microphone, args.speaker)
 
     logging.basicConfig()

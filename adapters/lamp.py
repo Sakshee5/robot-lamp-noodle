@@ -36,7 +36,8 @@ def lamp_bindings(lamp):
         bindings["idle_motion"] = replace(
             bindings["idle_shift"],
             description="Play one yieldable idle movement for 5 to 10 seconds (default 5).",
-            parameters=fields({"duration_s": {"type": "integer", "minimum": 5, "maximum": 10}}),
+            parameters=fields({"duration_s": {"type": "integer", "minimum": 5, "maximum": 10,
+                                              "title": "Duration (seconds)", "examples": [5]}}),
             start=lambda arguments, start_at: lamp.play_idle_window(arguments.get("duration_s", 5), start_at=start_at))
     return bindings
 

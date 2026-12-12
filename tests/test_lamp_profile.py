@@ -17,6 +17,29 @@ from runtime.resources import Access
 
 
 class LampProfileTest(unittest.TestCase):
+    def test_parameterized_lamp_behaviors_publish_runnable_form_examples(self):
+        with patch("robot_profiles.lamp.ObjectDetector"):
+            profile = lamp_profile(object_model="test.onnx")
+        entries = profile.action_catalog()["run_behavior"]["behaviors"]
+
+        def starter(schema):
+            if "anyOf" in schema:
+                return starter(schema["anyOf"][0])
+            if schema["type"] == "object":
+                return {key: value for key, child in schema["properties"].items()
+                        if (value := starter(child)) is not None}
+            return next(iter(schema.get("examples", [])), None)
+
+        for name, entry in entries.items():
+            if entry["parameters"].get("properties") or entry["parameters"].get("anyOf"):
+                with self.subTest(name=name):
+                    args = starter(entry["parameters"])
+                    self.assertTrue(args)
+                    profile.resolve(name, args)
+        point, nudge = entries["aim_light_at"]["parameters"]["anyOf"]
+        self.assertEqual(starter(point), {"x": .5, "y": .5, "aspect": 1.333})
+        self.assertEqual(starter(nudge), {"direction": "right"})
+
     def test_capabilities_from_a_generator_share_one_driver_session(self):
         events = []
 
