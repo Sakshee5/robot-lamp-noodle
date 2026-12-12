@@ -20,7 +20,8 @@ NUDGES = {"left": (-1, 0), "right": (1, 0), "up": (0, -1), "down": (0, 1),
 IMAGE_STEP = 0.05
 POSE_STEP_DEG = 5
 AIM_PARAMETERS = {"type": "object", "anyOf": [
-    {**IMAGE_POINT, "title": "Point in the webcam image"},
+    {**IMAGE_POINT, "title": "Point in the webcam image",
+     "description": "Use coordinates from an observation or coordinates the person supplied."},
     {**fields({"direction": {"type": "string", "enum": list(NUDGES), "examples": ["right"]}},
               required=("direction",)), "title": "Nudge in a direction"},
 ]}
